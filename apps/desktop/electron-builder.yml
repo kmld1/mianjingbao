@@ -1,0 +1,58 @@
+appId: com.mianjingbao.desktop
+productName: 面经宝
+copyright: MianJingBao
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - main.js
+  - preload.js
+  - lib/**/*
+  - package.json
+
+extraResources:
+  - from: stage
+    to: app-runtime
+    filter:
+      - "**/*"
+  # electron-builder 会排除资源根目录下的 node_modules，单独复制运行时依赖。
+  - from: stage/node_modules
+    to: app-runtime/node_modules
+    filter:
+      - "**/*"
+  - from: third-party-licenses
+    to: licenses
+  - from: ../../THIRD-PARTY-NOTICES.md
+    to: THIRD-PARTY-NOTICES.md
+
+asar: true
+asarUnpack:
+  - "**/*.node"
+npmRebuild: false
+
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: "${productName}-${version}-${arch}.${ext}"
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+
+mac:
+  icon: build/icon.png
+  target:
+    - target: dmg
+      arch:
+        - arm64
+  category: public.app-category.education
+  artifactName: "${productName}-${version}-${arch}.${ext}"

@@ -1,0 +1,1012 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id         String   @id @default(cuid())
+  createdAt  DateTime @default(now())
+  email      String?  @unique
+  name       String?
+  avatar     String?
+  locale            String   @default("zh-CN")
+  theme             String   @default("dark")
+  themeColor        String   @default("indigo")
+  membershipTier    String   @default("free")
+  membershipExpiresAt DateTime?
+  meta              String   @default("{}")
+
+  resumes            Resume[]
+  jobDescriptions    JobDescription[]
+  analyses           Analysis[]
+  interviewQuestions InterviewQuestion[]
+  historyRecords     HistoryRecord[]
+  achievements       UserAchievement[]
+  eventLogs          EventLog[]
+  feedbackRecords    FeedbackRecord[]
+  pricingEvents      PricingEvent[]
+  personalityProfile PersonalityProfile?
+  trainingPlans      TrainingPlan[]
+  preparationCases   PreparationCase[]
+  scoreTrends        ScoreTrend[]
+  paymentLogs        PaymentLog[]
+  companyProfiles    CompanyInterviewProfile[]
+  failureDebriefs    FailureDebrief[]
+  concernReports     InterviewerConcernReport[]
+  sprintPlans        SprintPlan[]
+  roleTaskResults    RoleTaskResult[]
+  interviewOutcomes  InterviewOutcome[]
+  sessions           Session[]
+  subscriptions      Subscription[]
+  usageQuotas        UsageQuota[]
+  evidenceChains     EvidenceChain[]
+  skillProfiles      SkillProfile[]
+  notifications      Notification[]
+  careerGoals        CareerGoal[]
+  careerStrategy     CareerStrategy?
+  offerReadiness     OfferReadiness?
+  interviewSessions  InterviewSession[]
+  missions           Mission[]
+  reportDocuments    ReportDocument[]
+
+  @@index([email])
+  @@index([membershipTier])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  userId    String
+  tokenHash String
+  expiresAt DateTime
+  revokedAt DateTime?
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([tokenHash])
+}
+
+model Subscription {
+  id         String   @id @default(cuid())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  userId     String
+  tier       String
+  status     String   @default("active")
+  startAt    DateTime @default(now())
+  expiresAt  DateTime
+  autoRenew  Boolean  @default(false)
+  canceledAt DateTime?
+  planId     String   @default("")
+
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@index([expiresAt])
+}
+
+model UsageQuota {
+  id           String   @id @default(cuid())
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  userId       String
+  periodKey    String
+  loopsUsed    Int      @default(0)
+  advancedUsed Int      @default(0)
+
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, periodKey])
+  @@index([userId])
+}
+
+model EvidenceChain {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  userId      String
+  caseId      String   @default("")
+  taskId      String
+  dimension   String   @default("")
+  score       Int
+  evidence    String   @default("")
+  feedback    String   @default("")
+  improvement String   @default("")
+  questionFingerprint String?
+  attemptFingerprint  String?
+  attemptKind         String?
+  sourceKind          String?
+  scoreSource         String?
+  rubricKey           String?
+  rubricVersion       String?
+  rubricBreakdownJson String?
+  questionText        String?
+  answerExcerpt       String?
+  questionDifficulty  String?
+  scorerProviderId    String?
+  scorerModel         String?
+  memoryStatus        String   @default("active")
+  userCorrectedAt     DateTime?
+  userNote            String   @default("")
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([caseId])
+  @@index([taskId])
+  @@index([dimension])
+  @@index([createdAt])
+  @@index([userId, memoryStatus])
+  @@index([userId, memoryStatus, createdAt])
+  @@unique([userId, taskId, attemptFingerprint])
+}
+
+model SkillProfile {
+  id            String   @id @default(cuid())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  userId        String
+  skillKey      String
+  score         Int      @default(0)
+  level         String   @default("developing")
+  evidenceCount Int      @default(0)
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, skillKey])
+  @@index([userId])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  userId    String
+  type      String
+  channel   String   @default("console")
+  title     String
+  content   String   @default("")
+  status    String   @default("pending")
+  sentAt    DateTime?
+  meta      String   @default("{}")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([type])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model CareerGoal {
+  id            String    @id @default(cuid())
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  userId        String
+  targetRole    String
+  targetCompany String    @default("")
+  targetIndustry String   @default("")
+  deadline      DateTime?
+  status        String    @default("active")
+
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([createdAt])
+}
+
+model CareerStrategy {
+  id                String   @id @default(cuid())
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  userId            String   @unique
+  goalId            String   @default("")
+  competitiveness   Int      @default(0)     // 当前竞争力 0-100
+  strengths         String   @default("[]")  // JSON string[]
+  weaknesses        String   @default("[]")  // JSON string[]
+  topRisk           String   @default("")
+  roadmap           String   @default("[]")  // JSON: [{day, focus, action, expectedGain}]
+  interviewStrategy String   @default("")
+  roleAdvice        String   @default("")
+  summary           String   @default("")
+  meta              String   @default("{}") // {source: "ai"|"fallback"}
+
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([goalId])
+}
+
+model OfferReadiness {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  userId          String   @unique
+  goalId          String   @default("")
+  totalScore      Int      @default(0)     // 综合竞争力（训练目标评分）
+  techMatch       Int      @default(50)    // 技术匹配
+  experienceMatch Int      @default(50)    // 经验匹配
+  expressionScore Int      @default(50)    // 表达能力
+  projectDepth    Int      @default(50)    // 项目深度
+  roleMatch       Int      @default(50)    // 岗位匹配
+  probability     Int      @default(50)    // Offer Probability（训练目标，非真实预测）
+  level           String   @default("developing") // strong | ready | developing | weak
+  gaps            String   @default("[]")  // JSON string[]：主要差距
+  improvementPath String   @default("[]")  // JSON: [{dimension, action, targetScore, expectedTotal}]
+  meta            String   @default("{}")
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Resume {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  title     String
+  content   String
+  isDefault Boolean  @default(false)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  analyses Analysis[]
+  preparationCases PreparationCase[]
+
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model JobDescription {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  company   String
+  position  String
+  location  String?
+  category  String   @default("general")
+  content   String
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  analyses          Analysis[]
+  interviewQuestions InterviewQuestion[]
+  preparationCases PreparationCase[]
+
+  @@index([userId])
+  @@index([category])
+  @@index([createdAt])
+}
+
+model Analysis {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  overallScore    Int
+  logic           Int      @default(50)
+  expression      Int      @default(50)
+  professionalism Int      @default(50)
+  structure       Int      @default(50)
+  depth           Int      @default(50)
+  summary         String
+  transcript      String
+  nextBestAction  String   @default("")
+  strengths       String
+  weaknesses      String
+  suggestions     String
+  perQuestion     String
+  drillPlan       String   @default("[]")
+  mockInterviewTopics String @default("[]")
+  roleFitScore    Int      @default(0)
+  bestFitRoles    String   @default("[]")
+  gapAnalysis     String   @default("")
+  actionPlan      String   @default("{}")
+  resumeHighlights String  @default("[]")
+  resumeWeaknesses String  @default("[]")
+  jdMatchScore    Int      @default(0)
+  jdFitPoints     String   @default("[]")
+  riskPoints      String   @default("[]")
+  oneLineRoast    String   @default("")
+  interviewPersonality String @default("")
+  personalityType String   @default("")
+  trendForecast   String   @default("{}")
+  topLossReasons  String   @default("[]")
+  shareCardCopy   String   @default("")
+  interviewerCritique String @default("{}")
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resumeId        String?
+  resume          Resume?  @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  jdId            String?
+  jd              JobDescription? @relation(fields: [jdId], references: [id], onDelete: SetNull)
+  caseId          String?
+  preparationCase PreparationCase? @relation(fields: [caseId], references: [id], onDelete: SetNull)
+
+  historyRecords HistoryRecord[]
+  scoreTrends    ScoreTrend[]
+
+  @@index([userId])
+  @@index([createdAt])
+  @@index([overallScore])
+  @@index([caseId])
+  @@index([userId, createdAt])
+}
+
+model InterviewQuestion {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  category        String
+  question        String
+  intent          String
+  answerFramework String
+  followUpDirs    String   @default("[]")
+  hints           String   @default("[]")
+  scoringCriteria String   @default("[]")
+  visible         Boolean  @default(true)
+  status          String   @default("published")
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jdId            String?
+  jd              JobDescription? @relation(fields: [jdId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([category])
+  @@index([createdAt])
+}
+
+model HistoryRecord {
+  id         String   @id @default(cuid())
+  createdAt  DateTime @default(now())
+  type       String
+  title      String
+  summary    String
+  score      Int      @default(0)
+  detail     String
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  analysisId String?
+  analysis   Analysis? @relation(fields: [analysisId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([type])
+  @@index([createdAt])
+  @@index([userId, createdAt])
+}
+
+model ReportDocument {
+  id                String    @id
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  userId            String
+  kind              String
+  sourceId          String
+  title             String
+  fileName          String
+  markdown          String
+  revision          String    @default("")
+  generatedRevision String    @default("")
+  sourceRoute       String    @default("")
+  relatedLinksJson  String    @default("[]")
+  status            String    @default("active") // active | deleted
+  titleCustomized   Boolean   @default(false)
+  userEditedAt      DateTime?
+  deletedAt         DateTime?
+
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, kind, sourceId])
+  @@index([userId, status, createdAt])
+  @@index([userId, createdAt])
+  @@index([status])
+}
+
+model InterviewSession {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  userId          String
+  caseId          String   @default("")
+  targetRole      String   @default("")
+  jdSummary       String   @default("")
+  mode            String   @default("technical") // technical | hr | pressure
+  status          String   @default("active")    // active | completed | aborted
+  currentRound    Int      @default(0)
+  totalRounds     Int      @default(6)
+  overallScore    Int?
+  historyRecordId String   @default("")
+  pressureMode    String   @default("standard")
+  interviewType   String   @default("technical")
+  companyStyle    String   @default("")
+
+  user   User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rounds InterviewRound[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model InterviewRound {
+  id               String   @id @default(cuid())
+  createdAt        DateTime @default(now())
+  sessionId        String
+  roundIndex       Int
+  question         String
+  answer           String   @default("")
+  followUpQuestion String   @default("") // AI 追问（即下一轮问题）
+  followUpType     String   @default("none")
+  followUpReason   String   @default("")
+  score            Int      @default(0)
+  feedback         String   @default("")
+  improvementTip   String   @default("")
+  dimensions       String   @default("{}")
+
+  session InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, roundIndex])
+  @@index([sessionId])
+  @@index([createdAt])
+}
+
+model UserAchievement {
+  id            String   @id @default(cuid())
+  unlockedAt    DateTime @default(now())
+  achievementId String
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([achievementId, userId])
+  @@index([userId])
+}
+
+model UsageRecord {
+  id        String   @id @default(cuid())
+  ip        String
+  endpoint  String
+  createdAt DateTime @default(now())
+
+  @@index([ip, createdAt])
+}
+
+model EventLog {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  event     String
+  meta      String   @default("{}")
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([event])
+  @@index([createdAt])
+  @@index([userId, event, createdAt])
+}
+
+model FeedbackRecord {
+  id            String   @id @default(cuid())
+  createdAt     DateTime @default(now())
+  understood    Boolean
+  useful        Boolean
+  continueUse   Boolean
+  bestFeature   String   @default("")
+  worstFeature  String   @default("")
+  comment       String   @default("")
+  status        String   @default("open")
+  severity      String   @default("medium")
+  sourcePage    String   @default("")
+  grayCode      String   @default("")
+  assignedTo    String   @default("")
+  adminNote     String   @default("")
+  resolvedAt    DateTime?
+  version       String   @default("")
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@index([severity])
+  @@index([grayCode])
+  @@index([createdAt])
+}
+
+model PricingEvent {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  plan      String
+  action    String
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([plan])
+  @@index([createdAt])
+}
+
+model PersonalityProfile {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  personalityType String
+  description     String
+  strengths       String   @default("[]")
+  weaknesses      String   @default("[]")
+  bestFitRoles    String   @default("[]")
+  trainingAdvice  String   @default("[]")
+  interviewTips   String   @default("[]")
+  passProbability Int      @default(50)
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model TrainingPlan {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  title       String
+  type        String
+  status      String   @default("pending")
+  targetWeakness String
+  tasks       String   @default("[]")
+  preScore    Int      @default(0)
+  postScore   Int      @default(0)
+  analysisId  String?
+  sourceType  String   @default("")
+  sourceId    String   @default("")
+  weaknessDimension String @default("")
+  taskType    String   @default("")
+  difficulty  String   @default("medium")
+  priority    String   @default("medium")
+  feedback    String   @default("")
+  nextAction  String   @default("")
+  completedAt DateTime?
+  description String   @default("")
+  skillKey    String   @default("")
+  questionKind String  @default("")
+  questionText String  @default("")
+  sourceObservationId String @default("")
+  rubricKey   String   @default("")
+  rubricVersion String @default("")
+  parentTaskId String  @default("")
+  caseId      String?
+  preparationCase PreparationCase? @relation(fields: [caseId], references: [id], onDelete: SetNull)
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([sourceType])
+  @@index([taskType])
+  @@index([priority])
+  @@index([caseId])
+  @@index([userId, skillKey])
+  @@index([userId, status, createdAt])
+  @@index([userId, status, completedAt])
+}
+
+model Mission {
+  id         String   @id @default(cuid())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  userId     String
+  date       String // YYYY-MM-DD（UTC，与训练中心一致）
+  title      String
+  summary    String   @default("")
+  status     String   @default("active") // active | completed
+  completion Int      @default(0) // 0-100，按步骤完成度实时重算
+  meta       String   @default("{}") // {source: "ai"|"fallback"}
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  steps      MissionStep[]
+
+  @@unique([userId, date])
+  @@index([userId])
+}
+
+model MissionStep {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  missionId   String
+  sort        Int      @default(0)
+  title       String
+  description String   @default("")
+  kind        String   @default("training") // training | review | mock | prep
+  taskId      String   @default("") // 关联 TrainingPlan.id（可为空，保持旧链路兼容）
+  status      String   @default("pending") // pending | done | skipped
+  meta        String   @default("{}")
+  mission     Mission  @relation(fields: [missionId], references: [id], onDelete: Cascade)
+
+  @@index([missionId])
+}
+
+model PreparationCase {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  company         String   @default("")
+  role            String   @default("")
+  status          String   @default("active")
+  currentStage    String   @default("analysis")
+  latestAnalysisId String  @default("")
+  currentTaskId   String   @default("")
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resumeId        String?
+  resume          Resume?  @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  jdId            String?
+  jd              JobDescription? @relation(fields: [jdId], references: [id], onDelete: SetNull)
+
+  analyses        Analysis[]
+  trainingPlans   TrainingPlan[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([company])
+  @@index([role])
+  @@index([jdId])
+  @@index([resumeId])
+  @@index([updatedAt])
+}
+
+model ScoreTrend {
+  id           String   @id @default(cuid())
+  createdAt    DateTime @default(now())
+  overallScore Int
+  logic        Int      @default(50)
+  expression   Int      @default(50)
+  professionalism Int   @default(50)
+  structure    Int      @default(50)
+  depth        Int      @default(50)
+  period       String   @default("30d")
+  analysisId   String?
+  analysis     Analysis? @relation(fields: [analysisId], references: [id], onDelete: SetNull)
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([period])
+  @@index([createdAt])
+}
+
+model PaymentLog {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  orderId   String   @unique
+  amount    Float
+  currency  String   @default("CNY")
+  status    String   @default("pending")
+  method    String   @default("")
+  tier      String   @default("free")
+  meta      String   @default("{}")
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model AppConfig {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String   @default("{}")
+  category  String   @default("general")
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  @@index([category])
+}
+
+model AiCallLog {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  userId          String   @default("")
+  requestId       String   @default("")
+  endpoint        String   @default("")
+  taskType        String
+  providerId      String
+  model           String
+  modelTier       String   @default("flash")
+  isFallback      Boolean  @default(false)
+  promptTokens    Int      @default(0)
+  completionTokens Int     @default(0)
+  totalTokens     Int      @default(0)
+  estimatedCostCNY Float   @default(0)
+  latencyMs       Int      @default(0)
+  success         Boolean  @default(true)
+  errorCode       String   @default("")
+  routeReason     String   @default("")
+
+  @@index([taskType])
+  @@index([providerId])
+  @@index([modelTier])
+  @@index([createdAt])
+  @@index([userId])
+  @@index([endpoint])
+}
+
+model CompanyInterviewProfile {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  companyName     String
+  industry        String   @default("")
+  commonRoles     String   @default("[]")
+  interviewStyle  String   @default("")
+  questionTypes   String   @default("[]")
+  followUpPatterns String  @default("[]")
+  focusPoints     String   @default("[]")
+  typicalFailures String   @default("[]")
+  cultureKeywords String   @default("[]")
+  scoringWeights  String   @default("{}")
+  source          String   @default("ai_generated")
+  sourceNote      String   @default("")
+  credibility     String   @default("low")
+  status          String   @default("published")
+  visible         Boolean  @default(true)
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([companyName])
+  @@index([industry])
+  @@index([credibility])
+  @@index([status])
+  @@index([userId])
+}
+
+model InterviewerConcern {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  concernKey      String
+  labelZh         String
+  labelEn         String
+  description     String
+  category        String   @default("general")
+  correctionAdvice String  @default("")
+  trainingPrompt  String   @default("")
+  visible         Boolean  @default(true)
+
+  @@unique([concernKey])
+  @@index([category])
+  @@index([visible])
+}
+
+model InterviewerConcernReport {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  concernKey      String
+  concernLabel    String
+  concernSource   String
+  riskySnippet    String   @default("")
+  correctionAdvice String  @default("")
+  nextTraining    String   @default("")
+  answerTemplate  String   @default("")
+  sourceType      String   @default("analysis")
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  analysisId      String?
+
+  @@index([userId])
+  @@index([concernKey])
+  @@index([createdAt])
+}
+
+model FailureDebrief {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  company         String   @default("")
+  role            String   @default("")
+  round           String   @default("")
+  format          String   @default("")
+  questionAsked   String   @default("")
+  userAnswer      String   @default("")
+  stuckPoint      String   @default("")
+  result          String   @default("rejected")
+  feeling         String   @default("")
+  topReasons      String   @default("[]")
+  biggestConcern  String   @default("")
+  riskySnippets   String   @default("[]")
+  howToRedo       String   @default("")
+  nextTraining    String   @default("")
+  needStarRewrite Boolean  @default(false)
+  needCompanyTraining Boolean @default(false)
+  shareCardCopy   String   @default("")
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([company])
+  @@index([createdAt])
+}
+
+model RoleExpressionPack {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  roleKey         String   @unique
+  labelZh         String
+  labelEn         String
+  capabilityModel String   @default("[]")
+  jdKeywords      String   @default("[]")
+  questionTypes   String   @default("[]")
+  focusPoints     String   @default("[]")
+  typicalFailures String   @default("[]")
+  starTemplate    String   @default("")
+  projectTemplate String   @default("")
+  trainingPlan    String   @default("[]")
+  visible         Boolean  @default(true)
+
+  @@index([roleKey])
+  @@index([visible])
+}
+
+model SprintPlan {
+  id                    String   @id @default(cuid())
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  company               String
+  role                  String
+  interviewTime         String   @default("")
+  interviewRound        String   @default("")
+  interviewLanguage     String   @default("zh")
+  resumeSnippet         String   @default("")
+  jdSnippet             String   @default("")
+  biggestWorry          String   @default("")
+  needPressure          Boolean  @default(false)
+  needCompanyTraining   Boolean  @default(false)
+  sprintSummary         String   @default("")
+  mustPracticeQuestions String   @default("[]")
+  projectRiskPoints     String   @default("[]")
+  selfIntroduction      String   @default("{}")
+  reverseQuestions      String   @default("[]")
+  preInterviewChecklist String   @default("[]")
+  pressureFollowUps     String   @default("[]")
+  sprintTrainingTasks   String   @default("[]")
+  estimatedPrepTime     String   @default("")
+  nextBestAction        String   @default("")
+  confidenceNote        String   @default("")
+  companyStyleRef       String   @default("")
+  concernRef            String   @default("")
+  rolePackRef           String   @default("")
+  sourceCredibility     String   @default("unverified")
+  isPreview             Boolean  @default(false)
+  userId                String
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([company])
+  @@index([role])
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model AiUsageTrainingItem {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  question        String
+  category        String   @default("ai_usage")
+  intent          String   @default("")
+  answerFramework String   @default("")
+  followUpDirs    String   @default("[]")
+  scoringCriteria String   @default("[]")
+  visible         Boolean  @default(true)
+
+  @@index([category])
+  @@index([visible])
+}
+
+model RoleTask {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  roleKey         String
+  taskType        String
+  titleZh         String
+  titleEn         String
+  scenarioZh      String
+  scenarioEn      String
+  businessGoalZh  String
+  businessGoalEn  String
+  knownInfoZh     String
+  knownInfoEn     String
+  constraintsZh   String
+  constraintsEn   String
+  outputReqZh     String
+  outputReqEn     String
+  followUpZh      String   @default("[]")
+  followUpEn      String   @default("[]")
+  scoreDimensions String   @default("[]")
+  difficulty      String   @default("medium")
+  source          String   @default("ai_generated_practice")
+  credibility     String   @default("unverified")
+  visible         Boolean  @default(true)
+  status          String   @default("published")
+
+  @@index([roleKey])
+  @@index([taskType])
+  @@index([difficulty])
+  @@index([visible])
+  @@index([status])
+}
+
+model RoleTaskResult {
+  id                  String   @id @default(cuid())
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  roleTaskId          String
+  roleKey             String
+  taskType            String
+  userAnswer          String   @default("")
+  followUpAnswers     String   @default("[]")
+  prepMode            String   @default("standard")
+  scores              String   @default("{}")
+  totalScore          Int      @default(0)
+  biggestConcern      String   @default("")
+  concernSource       String   @default("")
+  riskySnippets       String   @default("[]")
+  correctionAdvice    String   @default("")
+  evidenceCard        String   @default("{}")
+  improvementPlan     String   @default("[]")
+  nextTrainingTasks   String   @default("[]")
+  confidenceNote      String   @default("")
+  isPreview           Boolean  @default(false)
+  userId              String
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([roleTaskId])
+  @@index([roleKey])
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model InterviewOutcome {
+  id                    String   @id @default(cuid())
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  company               String
+  role                  String
+  interviewRound        String   @default("")
+  interviewTime         String   @default("")
+  interviewFormat       String   @default("")
+  interviewLanguage     String   @default("zh")
+  outcome               String   @default("pending")
+  questionsAsked        String   @default("")
+  answeredWell          String   @default("")
+  stuckPoints           String   @default("")
+  wasProjectFollowUp    Boolean  @default(false)
+  wasMotivationFollowUp Boolean  @default(false)
+  wasAiCapabilityFollowUp Boolean @default(false)
+  officialFeedback      String   @default("")
+  selfRating            Int      @default(0)
+  nextInterviewTime     String   @default("")
+  salary                String   @default("")
+  city                  String   @default("")
+  industry              String   @default("")
+  teamInfo              String   @default("")
+  growthPotential       String   @default("")
+  stability             String   @default("")
+  workIntensity         String   @default("")
+  personalPreference    String   @default("")
+  outcomeSummary        String   @default("")
+  likelySuccessFactors  String   @default("[]")
+  likelyRejectionReasons String  @default("[]")
+  interviewerConcerns   String   @default("[]")
+  riskyAnswerSnippets   String   @default("[]")
+  nextRoundPreparation  String   @default("[]")
+  offerDecisionChecklist String  @default("[]")
+  salaryNegotiationPrep String   @default("")
+  nextTrainingPlan      String   @default("[]")
+  growthUpdate          String   @default("{}")
+  confidenceNote        String   @default("")
+  isPreview             Boolean  @default(false)
+  userId                String
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([company])
+  @@index([role])
+  @@index([outcome])
+  @@index([userId])
+  @@index([createdAt])
+}

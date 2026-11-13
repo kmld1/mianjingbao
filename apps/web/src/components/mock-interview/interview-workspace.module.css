@@ -1,0 +1,308 @@
+.page { min-width: 0; }
+.setup {
+  max-width: 800px;
+  padding-block: 6px 20px;
+}
+
+.setupFields {
+  display: grid;
+  gap: 20px;
+}
+
+.modeList {
+  display: flex;
+  flex-direction: column;
+  border-block: 1px solid var(--border);
+}
+
+.modeOption {
+  display: grid;
+  grid-template-columns: 16px 100px 1fr;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.modeOption:last-child {
+  border-bottom: 0;
+}
+
+.modeOption:hover,
+.modeOption[aria-pressed="true"] {
+  background: var(--muted);
+}
+
+.modeOption[aria-pressed="true"] > svg {
+  color: var(--primary);
+}
+
+.modeName {
+  font-weight: 500;
+}
+
+.modeDescription {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.advanced {
+  border-block: 1px solid var(--border);
+}
+
+.advancedToggle {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  padding-block: 13px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.advancedFields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px 24px;
+  padding-block: 6px 20px;
+}
+
+.advancedFields > :last-child {
+  grid-column: 1 / -1;
+}
+
+.setup :is(input, select) {
+  min-height: 38px;
+  border-radius: 6px;
+  background: var(--background);
+}
+
+.setup :is(input, select, button):focus-visible,
+.session button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.choice {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.choice[aria-pressed="true"] {
+  border-color: var(--foreground);
+  color: var(--foreground);
+  background: var(--muted);
+}
+
+.startAction {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.session {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 30px;
+  border-top: 1px solid var(--border);
+  padding-top: 20px;
+}
+
+.sessionSidebar {
+  min-width: 0;
+  border-right: 1px solid var(--border);
+  padding-right: 18px;
+}
+
+.sessionInfo,
+.roundNavigation {
+  padding-block: 0 22px;
+}
+
+.roundNavigation {
+  border-top: 1px solid var(--border);
+  padding-top: 18px;
+}
+
+.roundNavigation > p {
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.sessionBody {
+  min-width: 0;
+  max-width: 760px;
+}
+
+.sessionStatus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.lastFeedback {
+  padding-block: 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.question {
+  padding-block: 26px 22px;
+}
+
+.questionText {
+  font-size: 17px;
+  line-height: 1.8;
+  letter-spacing: -0.015em;
+  white-space: pre-wrap;
+}
+
+.answerForm {
+  padding-top: 0;
+}
+
+.answerForm textarea {
+  min-height: 180px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 15px 42px 15px 15px;
+  font-size: 14px;
+  line-height: 1.85;
+  background: var(--background);
+  resize: vertical;
+}
+
+.answerForm .mobileEnd { display: none; }
+
+.report {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 36px;
+  border-top: 1px solid var(--border);
+}
+
+.reportHeading {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 24px;
+  padding-block: 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.reportHeading h2 {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.reportSummary {
+  max-width: 65ch;
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--muted-foreground);
+}
+
+.score {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.score strong {
+  color: var(--foreground);
+  font-size: 28px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.reportSection {
+  padding-block: 22px;
+  border-bottom: 1px solid var(--border);
+}
+
+.reportSection p,
+.reportSection li {
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.reportActions {
+  grid-column: 1 / -1;
+  padding-top: 24px;
+}
+
+.nextStep {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+
+.nextStep h2 {
+  margin-bottom: 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.nextStep p {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+@media (max-width: 740px) {
+
+  .modeOption {
+    grid-template-columns: 16px 1fr;
+    gap: 7px 12px;
+  }
+
+  .modeDescription {
+    grid-column: 2;
+  }
+
+  .advancedFields,
+  .session,
+  .report {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sessionSidebar {
+    display: none;
+  }
+
+  .answerForm .mobileEnd {
+    display: inline-flex;
+  }
+
+  .reportHeading {
+    flex-wrap: wrap;
+  }
+
+  .questionText {
+    font-size: 16px;
+  }
+}

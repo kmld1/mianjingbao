@@ -1,0 +1,4 @@
+.settings { min-width: 0; }
+.settings :global(h1) { font-weight: 600; letter-spacing: -.025em; }
+.settings :global(details summary) { list-style: none; }
+.settings :global(details summary)::-webkit-details-marker { display: none; }

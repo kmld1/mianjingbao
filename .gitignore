@@ -1,0 +1,74 @@
+# dependencies
+node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+
+# next.js
+.next/
+out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files
+.env*
+!.env.example
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# prisma
+src/generated/prisma
+prisma/dev.db
+prisma/dev.db-journal
+apps/web/src/generated/prisma
+apps/web/prisma/dev.db
+apps/web/prisma/dev.db-journal
+apps/web/prisma/dev.db-wal
+apps/web/prisma/dev.db-shm
+
+# editor temp files
+*.swp
+*.swo
+*.tmp
+# local agent configuration
+.claude/
+
+# desktop build artifacts
+apps/desktop/stage/
+apps/desktop/release/
+apps/desktop/third-party-licenses/
+.superpowers/
+
+# local logs
+*.log
+
+# local databases (contains real user data, never track)
+apps/web/dev.db
+apps/web/dev.db-wal
+apps/web/dev.db-shm
+
+# local development runtime
+apps/web/data/

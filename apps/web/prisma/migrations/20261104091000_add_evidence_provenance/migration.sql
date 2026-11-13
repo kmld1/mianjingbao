@@ -1,0 +1,10 @@
+ALTER TABLE "EvidenceChain" ADD COLUMN "sourceKind" TEXT;
+ALTER TABLE "EvidenceChain" ADD COLUMN "scoreSource" TEXT;
+ALTER TABLE "EvidenceChain" ADD COLUMN "rubricKey" TEXT;
+ALTER TABLE "EvidenceChain" ADD COLUMN "rubricVersion" TEXT;
+ALTER TABLE "EvidenceChain" ADD COLUMN "rubricBreakdownJson" TEXT;
+ALTER TABLE "EvidenceChain" ADD COLUMN "questionText" TEXT;
+ALTER TABLE "EvidenceChain" ADD COLUMN "answerExcerpt" TEXT;
+ALTER TABLE "EvidenceChain" ADD COLUMN "questionDifficulty" TEXT;
+ALTER TABLE "EvidenceChain" ADD COLUMN "scorerProviderId" TEXT;
+ALTER TABLE "EvidenceChain" ADD COLUMN "scorerModel" TEXT;

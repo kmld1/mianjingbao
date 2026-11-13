@@ -1,0 +1,38 @@
+{
+  "name": "mianjingbao-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=apps/web",
+    "build": "npm run build --workspace=apps/web",
+    "lint": "npm run lint --workspace=apps/web",
+    "test": "npm run test --workspace=apps/web",
+    "typecheck": "npm run typecheck --workspace=apps/web",
+    "db:migrate": "npm run db:migrate --workspace=apps/web",
+    "db:seed": "npm run db:seed --workspace=apps/web",
+    "setup": "npm run setup --workspace=apps/web",
+    "start": "npm run start --workspace=apps/web",
+    "backup": "npm run backup --workspace=apps/web",
+    "restore": "npm run restore --workspace=apps/web --",
+    "desktop:stage": "npm run build && npm run stage --workspace=@mianjingbao/desktop",
+    "desktop:pack:win": "npm run desktop:stage && npm run pack:win --workspace=@mianjingbao/desktop",
+    "desktop:pack:win:dir": "npm run desktop:stage && npm run pack:win:dir --workspace=@mianjingbao/desktop",
+    "desktop:pack:mac": "npm run desktop:stage && npm run pack:mac --workspace=@mianjingbao/desktop",
+    "verify:win": "npm run db:generate && npm run typecheck && npm run lint && npm test && npm run db:validate && npm run desktop:pack:win",
+    "verify:mac": "npm run db:generate && npm run typecheck && npm run lint && npm test && npm run db:validate && npm run desktop:pack:mac",
+    "snapshot:source": "node scripts/source-snapshot.mjs",
+    "db:generate": "npm exec --workspace=@mianjingbao/web -- prisma generate",
+    "db:validate": "npm exec --workspace=@mianjingbao/web -- prisma validate"
+  },
+  "engines": {
+    "node": "^20.19.0 || ^22.12.0 || >=24.0.0"
+  },
+  "overrides": {
+    "minimatch@^9.0.0": "11.0.4",
+    "minimatch@^10.0.0": "11.0.4"
+  }
+}

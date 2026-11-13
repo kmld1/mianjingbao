@@ -1,0 +1,2 @@
+.library { min-width: 0; }
+.library :global(h1) { font-weight: 600; letter-spacing: -.025em; }
