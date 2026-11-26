@@ -36,3 +36,6 @@ export * from "./providers";
 export * from "./prompts";
 export * from "./json-pipeline";
 export * from "./transport";
+
+export { summarizeUsage, type UsageStatus, type UsageSummary } from "./usage";
+export { providerEndpoint } from "./provider-catalog";

@@ -85,7 +85,7 @@ export interface SkillPracticeState {
   transferComparison: SkillTransferComparison | null;
   nextTask: SkillPracticeTask | null;
   nextReason: string;
-  nextReasonKey: "verified" | "dropped" | "verify_transfer" | "practice_original" | "need_evidence";
+  nextReasonKey: "verified" | "unchanged" | "dropped" | "verify_transfer" | "practice_original" | "need_evidence";
   nextReasonValues: Record<string, string | number>;
   recommendation: SkillRecommendation;
   evidenceBasis: SkillEvidenceBasis[];
@@ -429,7 +429,7 @@ export async function ensureSkillPracticeTask(
   const latest = observations[0] ?? null;
   const basis = evidenceBasis(rows, transferComparison);
 
-  if (transferComparison && transferComparison.delta >= 0) {
+  if (transferComparison && transferComparison.delta > 0) {
     return {
       skillKey: SKILL,
       rubric: RUBRIC,
@@ -438,7 +438,7 @@ export async function ensureSkillPracticeTask(
       independentSupport,
       transferComparison,
       nextTask: pending ? toPracticeTask(pending) : null,
-      nextReason: `换题 ${transferComparison.original.score} 分 → ${transferComparison.transfer.score} 分，提升 ${transferComparison.delta} 分，且标准、难度和评分模型一致。该技能已验证，后续推荐降低优先级，把今天的作答时间留给其他薄弱项。`,
+      nextReason: `换题 ${transferComparison.original.score} 分 → ${transferComparison.transfer.score} 分，本次提高 ${transferComparison.delta} 分。标准、难度和评分模型一致，当前可以把更多练习时间留给其他薄弱项。`,
       nextReasonKey: "verified",
       nextReasonValues: { original: transferComparison.original.score, transfer: transferComparison.transfer.score, delta: transferComparison.delta },
       recommendation: "reduce_priority",
@@ -448,6 +448,7 @@ export async function ensureSkillPracticeTask(
   }
 
   if (transferComparison) {
+    const unchanged = transferComparison.delta === 0;
     return {
       skillKey: SKILL,
       rubric: RUBRIC,
@@ -456,8 +457,10 @@ export async function ensureSkillPracticeTask(
       independentSupport,
       transferComparison,
       nextTask: pending ? toPracticeTask(pending) : null,
-      nextReason: `换题 ${transferComparison.original.score} 分 → ${transferComparison.transfer.score} 分，没有保持原题表现。先重练原题，稳定后再用新题复测。`,
-      nextReasonKey: "dropped",
+      nextReason: unchanged
+        ? `原题和换题均为 ${transferComparison.original.score} 分。先在原题回答中补一处可验证的证据，再用新题复测。`
+        : `换题 ${transferComparison.original.score} 分 → ${transferComparison.transfer.score} 分，没有保持原题表现。先重练原题，稳定后再用新题复测。`,
+      nextReasonKey: unchanged ? "unchanged" : "dropped",
       nextReasonValues: { original: transferComparison.original.score, transfer: transferComparison.transfer.score },
       recommendation: "practice_again",
       evidenceBasis: basis,

@@ -4,9 +4,19 @@ import {
   PRESETS,
   PROVIDER_TYPES,
   callWithJsonPipeline,
+  classifyGenerationCompletion,
   createChatTransport,
   getProviderPreset,
   normalizeProviderConfig,
+  providerEndpoint,
+  isOutputCompletionError,
+  requireCompleteGeneration,
+  summarizeUsage,
+  updateGenerationCompletion,
+  type ChatUsage,
+  type GenerationCompletion,
+  type UsageStatus,
+  type UsageSummary,
   type ChatMessage,
   type ProviderConfig,
   type StreamChunk,
@@ -28,6 +38,7 @@ export interface AiRuntimeConfig {
   activeProviderId: string | null;
   fallbackChain: string[];
   policyMode: AiPolicyMode;
+  configurationError?: string;
 }
 
 export const storedAiProviderSchema = z.object({
@@ -89,18 +100,19 @@ function envConfiguredProviders(): ProviderConfig[] {
   return providers;
 }
 
-async function storedProviders(raw: StoredAiProvider[], mode: AiPolicyMode): Promise<ProviderConfig[]> {
+async function storedProviders(raw: StoredAiProvider[], mode: AiPolicyMode) {
   const providers: ProviderConfig[] = [];
+  const invalid = new Map<string, string>();
   for (const item of raw) {
     if (item.enabled === false || (mode === "local_only" && item.networkScope !== "local")) continue;
     try {
       const provider = normalizeProviderConfig(item);
       providers.push({ ...provider, apiKey: await resolveStoredApiKey(provider) ?? undefined });
-    } catch {
-      console.error("[ai-runtime] 跳过无效模型配置，请在设置中检查连接。");
+    } catch (error) {
+      invalid.set(item.id, error instanceof Error ? error.message : "模型配置无效，请在设置中检查连接。");
     }
   }
-  return providers;
+  return { providers, invalid };
 }
 
 const ORIGIN_BOUND_SECRET_PREFIX = "origin-v1:";
@@ -160,12 +172,23 @@ export async function resolveAiRuntimeConfig(): Promise<AiRuntimeConfig> {
   const env = policy.mode === "hybrid"
     ? envConfiguredProviders().filter((provider) => !storedIds.has(provider.id))
     : [];
-  const configured = await storedProviders(stored, policy.mode);
+  const { providers: configured, invalid } = await storedProviders(stored, policy.mode);
   const providers = [...configured, ...env];
   const legacyDevDefault = policy.activeProviderId === undefined && process.env.MIANJINGBAO_DESKTOP_MODE !== "1" ? env[0] : undefined;
   const active = providers.find((provider) => provider.id === policy.activeProviderId)
     ?? configured.find((provider) => provider.networkScope === "local")
     ?? legacyDevDefault;
+  let configurationError = policy.activeProviderId ? invalid.get(policy.activeProviderId) : undefined;
+  if (!configurationError && active) {
+    try {
+      providerEndpoint(active.type, active.networkScope, active.baseURL);
+    } catch (error) {
+      configurationError = error instanceof Error ? error.message : "模型配置无效，请在设置中检查连接。";
+    }
+  }
+  if (configurationError) {
+    return { providers, activeProviderId: null, fallbackChain: [], policyMode: policy.mode, configurationError };
+  }
   const localIds = new Set(configured.filter((provider) => provider.networkScope === "local").map((provider) => provider.id));
   const fallbackChain = active?.networkScope === "local"
     ? [...new Set(policy.fallback)].filter((id) => id !== active.id && localIds.has(id))
@@ -173,15 +196,11 @@ export async function resolveAiRuntimeConfig(): Promise<AiRuntimeConfig> {
   return { providers, activeProviderId: active?.id ?? null, fallbackChain, policyMode: policy.mode };
 }
 
-export interface RunMeta {
+export interface RunMeta extends UsageMetrics {
   providerId: string;
   model: string;
   modelTier: "flash" | "pro";
   latencyMs: number;
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
-  estimatedCostCNY: number;
   fallbackUsed: boolean;
   repaired: boolean;
   repairAttempts: number;
@@ -197,6 +216,8 @@ export interface RunAIOptions<T> {
   messages: ChatMessage[];
   schema?: ZodType<T>;
   maxRepairRounds?: number;
+  rejectTruncatedOutput?: boolean;
+  requireCompleteOutput?: boolean;
   fallback?: () => T;
   signal?: AbortSignal;
 }
@@ -207,20 +228,35 @@ export class AiNotConfiguredError extends AIError {
   }
 }
 
-function costFor(provider: ProviderConfig, promptTokens: number, completionTokens: number): number {
-  if (!provider.costPer1kTokens) return 0;
-  return (promptTokens / 1000) * provider.costPer1kTokens.input + (completionTokens / 1000) * provider.costPer1kTokens.output;
+interface UsageMetrics extends ChatUsage {
+  usageStatus: UsageStatus;
+  requestCount: number;
+  estimatedCostCNY: number | null;
+  costStatus: "estimated" | "unknown";
 }
 
-interface AttemptLog {
+function usageMetrics(provider: ProviderConfig, model: string, summary: UsageSummary): UsageMetrics {
+  const { usage, usageStatus, requestCount } = summary;
+  const promptTokens = usage?.promptTokens ?? null;
+  const completionTokens = usage?.completionTokens ?? null;
+  const totalTokens = usage?.totalTokens ?? null;
+  const preset = PRESETS[provider.type];
+  // The existing preset prices are for its default model and endpoint only.
+  const price = provider.baseURL === preset.baseURL && model === preset.models.flash ? preset.costPer1kTokens : undefined;
+  const estimatedCostCNY = price && usageStatus === "complete" && promptTokens !== null && completionTokens !== null
+    ? (promptTokens * price.input + completionTokens * price.output) / 1000
+    : null;
+  return {
+    promptTokens, completionTokens, totalTokens, usageStatus, requestCount, estimatedCostCNY,
+    costStatus: estimatedCostCNY === null ? "unknown" : "estimated",
+  };
+}
+
+interface AttemptLog extends UsageMetrics {
   providerId: string;
   model: string;
   modelTier: "flash" | "pro";
   isFallback: boolean;
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
-  estimatedCostCNY: number;
   latencyMs: number;
   success: boolean;
   errorCode: string;
@@ -243,20 +279,24 @@ async function writeAttemptLog(opts: { taskType: string; userId?: string; reques
         completionTokens: opts.completionTokens,
         totalTokens: opts.totalTokens,
         estimatedCostCNY: opts.estimatedCostCNY,
+        usageStatus: opts.usageStatus,
+        costStatus: opts.costStatus,
+        requestCount: opts.requestCount,
         latencyMs: opts.latencyMs,
         success: opts.success,
         errorCode: opts.errorCode,
         routeReason: opts.routeReason,
       },
     });
-  } catch (err) {
-    console.error("[ai-runtime] AiCallLog 写入失败（不影响主流程）:", err instanceof Error ? err.message : String(err));
+  } catch {
+    console.error("[ai-runtime] AiCallLog 写入失败（不影响主流程）。");
   }
 }
 
 /** Web AI 唯一入口：provider 选择、显式 fallback、observability、local-only 硬边界。 */
-export async function runAI<T>(opts: RunAIOptions<T>): Promise<{ data: T; meta: RunMeta }> {
+export async function runAI<T>(opts: RunAIOptions<T>): Promise<{ data: T; meta: RunMeta; completion: GenerationCompletion | null }> {
   const config = await resolveAiRuntimeConfig();
+  if (config.configurationError) throw new AIError("AI_PROVIDER_UNREACHABLE", config.configurationError);
   if (!config.activeProviderId) {
     throw new AiNotConfiguredError();
   }
@@ -271,30 +311,26 @@ export async function runAI<T>(opts: RunAIOptions<T>): Promise<{ data: T; meta: 
     seenAttempts.add(providerId);
     const provider = config.providers.find((p) => p.id === providerId);
     if (!provider) continue;
-    const transport = createChatTransport(provider);
     const model = modelTier === "pro" ? (provider.models.pro ?? provider.models.flash) : provider.models.flash;
     const isFallback = index > 0;
     const startedAt = Date.now();
+    let summary = summarizeUsage([]);
 
     try {
       const result = await executeWithSchema<T>({
-        transport,
-        provider,
+        transport: createChatTransport(provider),
         model,
         messages: opts.messages,
         schema: opts.schema,
         maxRepairRounds: opts.maxRepairRounds,
+        rejectTruncatedOutput: opts.rejectTruncatedOutput,
+        requireCompleteOutput: opts.requireCompleteOutput,
+        onUsage: (usage) => { summary = usage; },
         fallback: opts.fallback,
         signal: opts.signal,
       });
 
-      const usage = result.usage;
-      const promptTokens = usage?.promptTokens ?? 0;
-      const completionTokens = usage?.completionTokens ?? 0;
-      const estimatedCost = costFor(provider, promptTokens, completionTokens);
-      const routeReasons: string[] = [];
-      if (!usage) routeReasons.push("usage:unavailable");
-      if (!provider.costPer1kTokens && provider.networkScope === "cloud") routeReasons.push("cost:unknown");
+      const metrics = usageMetrics(provider, model, summary);
 
       await writeAttemptLog({
         taskType: opts.taskType,
@@ -304,32 +340,27 @@ export async function runAI<T>(opts: RunAIOptions<T>): Promise<{ data: T; meta: 
         model,
         modelTier,
         isFallback,
-        promptTokens,
-        completionTokens,
-        totalTokens: promptTokens + completionTokens,
-        estimatedCostCNY: estimatedCost,
+        ...metrics,
         latencyMs: Date.now() - startedAt,
         success: true,
         errorCode: "",
-        routeReason: routeReasons.join(";"),
+        routeReason: "",
       });
 
       return {
         data: result.data,
+        completion: result.completion,
         meta: {
           providerId,
           model,
           modelTier,
           latencyMs: Date.now() - startedAt,
-          promptTokens,
-          completionTokens,
-          totalTokens: promptTokens + completionTokens,
-          estimatedCostCNY: estimatedCost,
+          ...metrics,
           fallbackUsed: isFallback,
           repaired: result.repaired,
           repairAttempts: result.repairAttempts,
           usedBusinessFallback: result.usedBusinessFallback,
-          usageAvailable: Boolean(usage),
+          usageAvailable: summary.usage !== null,
         },
       };
     } catch (err) {
@@ -343,17 +374,14 @@ export async function runAI<T>(opts: RunAIOptions<T>): Promise<{ data: T; meta: 
         model,
         modelTier,
         isFallback,
-        promptTokens: 0,
-        completionTokens: 0,
-        totalTokens: 0,
-        estimatedCostCNY: 0,
+        ...usageMetrics(provider, model, summary),
         latencyMs: Date.now() - startedAt,
         success: false,
         errorCode: aiError.code,
         routeReason: isFallback ? "fallback_failed" : "primary_failed",
       });
-      // abort 永不 fallback
-      if (aiError.code === "AI_ABORTED" || opts.signal?.aborted) {
+      // Model truncation and an unconfirmed finish go back to the caller without generating again.
+      if (aiError.code === "AI_ABORTED" || opts.signal?.aborted || isOutputCompletionError(aiError)) {
         throw aiError;
       }
     }
@@ -364,7 +392,7 @@ export async function runAI<T>(opts: RunAIOptions<T>): Promise<{ data: T; meta: 
 
 interface ExecuteResult<T> {
   data: T;
-  usage: { promptTokens: number; completionTokens: number; totalTokens: number } | null;
+  completion: GenerationCompletion | null;
   repaired: boolean;
   repairAttempts: number;
   usedBusinessFallback: boolean;
@@ -372,11 +400,13 @@ interface ExecuteResult<T> {
 
 async function executeWithSchema<T>(opts: {
   transport: ReturnType<typeof createChatTransport>;
-  provider: ProviderConfig;
   model: string;
   messages: ChatMessage[];
   schema?: ZodType<T>;
   maxRepairRounds?: number;
+  rejectTruncatedOutput?: boolean;
+  requireCompleteOutput?: boolean;
+  onUsage: (summary: UsageSummary) => void;
   fallback?: () => T;
   signal?: AbortSignal;
 }): Promise<ExecuteResult<T>> {
@@ -388,30 +418,36 @@ async function executeWithSchema<T>(opts: {
   };
 
   if (!opts.schema) {
-    const response = await opts.transport.createChatCompletion(request);
+    if (request.signal?.aborted) throw new AIError("AI_ABORTED", "请求已中止。", { providerId: opts.transport.provider.id });
+    let usage: ChatUsage | null = null;
+    let response;
+    try {
+      response = await opts.transport.createChatCompletion(request);
+      usage = response.usage;
+    } finally {
+      opts.onUsage(summarizeUsage([usage]));
+    }
+    const completion = classifyGenerationCompletion(response.finishReason);
+    if (opts.requireCompleteOutput) requireCompleteGeneration(completion, opts.transport.provider.id);
     return {
       data: (response.content ?? "") as T,
-      usage: response.usage,
+      completion,
       repaired: false,
       repairAttempts: 0,
       usedBusinessFallback: false,
     };
   }
 
-  const pipeline = await callWithJsonPipeline<T>({
+  return callWithJsonPipeline<T>({
     transport: opts.transport,
     request,
     schema: opts.schema,
     maxRepairRounds: opts.maxRepairRounds,
+    rejectTruncatedOutput: opts.rejectTruncatedOutput,
+    requireCompleteOutput: opts.requireCompleteOutput,
+    onUsage: opts.onUsage,
     fallback: opts.fallback,
   });
-  return {
-    data: pipeline.data,
-    usage: pipeline.usage,
-    repaired: pipeline.repaired,
-    repairAttempts: pipeline.repairAttempts,
-    usedBusinessFallback: pipeline.usedBusinessFallback,
-  };
 }
 
 /** 流式执行：首个用户可见 token 发出后禁止 fallback，中断一律 AI_STREAM_INTERRUPTED。 */
@@ -423,8 +459,10 @@ export async function runAIStream(opts: {
   messages: ChatMessage[];
   signal?: AbortSignal;
   onDelta?: (delta: string) => void;
+  requireCompleteOutput?: boolean;
 }): Promise<{ meta: RunMeta; stream: AsyncIterable<StreamChunk> }> {
   const config = await resolveAiRuntimeConfig();
+  if (config.configurationError) throw new AIError("AI_PROVIDER_UNREACHABLE", config.configurationError);
   if (!config.activeProviderId) throw new AiNotConfiguredError();
   const provider = config.providers.find((p) => p.id === config.activeProviderId)!;
   const modelTier = opts.modelTier ?? "flash";
@@ -433,19 +471,20 @@ export async function runAIStream(opts: {
   const startedAt = Date.now();
 
   let firstDeltaEmitted = false;
-  let promptTokens = 0;
-  let completionTokens = 0;
+  let usage: ChatUsage | null = null;
+  let dispatched = false;
+  let completion = classifyGenerationCompletion(null);
 
   const stream = (async function* (): AsyncGenerator<StreamChunk> {
     try {
+      if (opts.signal?.aborted) throw new AIError("AI_ABORTED", "请求已中止。", { providerId: provider.id });
+      dispatched = true;
       for await (const chunk of transport.createStream({ model, messages: opts.messages, signal: opts.signal })) {
         if (!firstDeltaEmitted && chunk.delta) {
           firstDeltaEmitted = true;
         }
-        if (chunk.usage) {
-          promptTokens = chunk.usage.promptTokens;
-          completionTokens = chunk.usage.completionTokens;
-        }
+        if (chunk.usage) usage = chunk.usage;
+        if (opts.requireCompleteOutput) completion = updateGenerationCompletion(completion, chunk.finishReason);
         if (opts.onDelta && chunk.delta) opts.onDelta(chunk.delta);
         yield chunk;
       }
@@ -457,6 +496,7 @@ export async function runAIStream(opts: {
           { providerId: provider.id }
         );
       }
+      if (opts.requireCompleteOutput) requireCompleteGeneration(completion, provider.id);
       await writeAttemptLog({
         taskType: opts.taskType,
         userId: opts.userId,
@@ -465,21 +505,20 @@ export async function runAIStream(opts: {
         model,
         modelTier,
         isFallback: false,
-        promptTokens,
-        completionTokens,
-        totalTokens: promptTokens + completionTokens,
-        estimatedCostCNY: costFor(provider, promptTokens, completionTokens),
+        ...usageMetrics(provider, model, summarizeUsage([usage])),
         latencyMs: Date.now() - startedAt,
         success: true,
         errorCode: "",
-        routeReason: promptTokens + completionTokens === 0 ? "usage:unavailable" : "",
+        routeReason: "",
       });
     } catch (err) {
       const aiError =
         err instanceof AIError
           ? err
           : new AIError("AI_PROVIDER_ERROR", "模型服务返回错误，请稍后重试。", { providerId: provider.id });
-      const errorCode = firstDeltaEmitted ? "AI_STREAM_INTERRUPTED" : aiError.code;
+      const interrupted = firstDeltaEmitted && !isOutputCompletionError(aiError);
+      const errorCode = interrupted ? "AI_STREAM_INTERRUPTED" : aiError.code;
+      usage = aiError.usage ?? usage;
       await writeAttemptLog({
         taskType: opts.taskType,
         userId: opts.userId,
@@ -488,16 +527,15 @@ export async function runAIStream(opts: {
         model,
         modelTier,
         isFallback: false,
-        promptTokens,
-        completionTokens,
-        totalTokens: promptTokens + completionTokens,
-        estimatedCostCNY: 0,
+        ...usageMetrics(provider, model, summarizeUsage(dispatched ? [usage] : [])),
         latencyMs: Date.now() - startedAt,
         success: false,
         errorCode,
-        routeReason: firstDeltaEmitted ? "stream_interrupted_no_fallback" : "stream_failed_before_first_token",
+        routeReason: isOutputCompletionError(aiError)
+          ? "stream_incomplete_output"
+          : firstDeltaEmitted ? "stream_interrupted_no_fallback" : "stream_failed_before_first_token",
       });
-      throw new AIError(errorCode, firstDeltaEmitted ? "AI 回答中断，请重试。" : aiError.message, {
+      throw new AIError(errorCode, interrupted ? "AI 回答中断，请重试。" : aiError.message, {
         providerId: provider.id,
         providerStatus: aiError.providerStatus,
         providerCode: aiError.providerCode,
@@ -512,10 +550,7 @@ export async function runAIStream(opts: {
       model,
       modelTier,
       latencyMs: 0,
-      promptTokens: 0,
-      completionTokens: 0,
-      totalTokens: 0,
-      estimatedCostCNY: 0,
+      ...usageMetrics(provider, model, summarizeUsage([])),
       fallbackUsed: false,
       repaired: false,
       repairAttempts: 0,

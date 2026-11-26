@@ -55,7 +55,7 @@ export async function getStoredAttempt(userId: string, actionId?: string): Promi
   const existing = await prisma.eventLog.findUnique({
     where: { id: getAttemptEventId(userId, actionId) },
   });
-  if (!existing?.meta) return null;
+  if (!existing?.meta || existing.userId !== userId) return null;
   try {
     return JSON.parse(existing.meta) as RequestAttemptRecord;
   } catch {

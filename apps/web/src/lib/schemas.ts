@@ -1,11 +1,15 @@
 import { z } from "zod";
+import { extractJsonFromContent } from "@mianjingbao/ai";
+
+const ScoreSchema = z.number().min(0).max(100);
+const StoredScoreSchema = ScoreSchema.transform(Math.round);
 
 export const ScoreDimensionsSchema = z.object({
-  logic: z.number().min(0).max(100),
-  expression: z.number().min(0).max(100),
-  professionalism: z.number().min(0).max(100),
-  structure: z.number().min(0).max(100),
-  depth: z.number().min(0).max(100),
+  logic: ScoreSchema,
+  expression: ScoreSchema,
+  professionalism: ScoreSchema,
+  structure: ScoreSchema,
+  depth: ScoreSchema,
 });
 
 export const PerQuestionSchema = z.object({
@@ -41,7 +45,7 @@ export const DrillTaskSchema = z.object({
 });
 
 export const RoleFitSummarySchema = z.object({
-  fitScore: z.number().min(0).max(100),
+  fitScore: StoredScoreSchema,
   bestFitRoles: z.array(z.string()).min(1),
   gapAnalysis: z.string().min(1),
 });
@@ -130,8 +134,14 @@ export const TrainingPlanSchema = z.object({
 });
 
 export const AnalysisResultSchemaStrict = z.object({
-  overallScore: z.number().min(0).max(100),
-  dimensions: ScoreDimensionsSchema,
+  overallScore: StoredScoreSchema,
+  dimensions: ScoreDimensionsSchema.transform((scores) => ({
+    logic: Math.round(scores.logic),
+    expression: Math.round(scores.expression),
+    professionalism: Math.round(scores.professionalism),
+    structure: Math.round(scores.structure),
+    depth: Math.round(scores.depth),
+  })),
   strengths: z.array(z.string().min(1)).min(2),
   weaknesses: z.array(z.string().min(1)).min(2),
   suggestions: z.array(z.string().min(1)).min(2),
@@ -154,6 +164,34 @@ export const AnalysisResultSchemaStrict = z.object({
   shareCardCopy: z.string().min(1),
   companyQuestionPattern: CompanyQuestionPatternSchema,
 });
+
+// Match prompts require the same scores, but omit these general analysis extras.
+export const MatchAnalysisResultSchema = AnalysisResultSchemaStrict.extend({
+  jdMatchScore: StoredScoreSchema,
+  interviewerConcernAnalysis: InterviewerConcernAnalysisSchema.optional(),
+  roleExpressionAdvice: RoleExpressionAdviceSchema.optional(),
+  aiUsageExpressionAdvice: AiUsageExpressionAdviceSchema.optional(),
+  companyQuestionPattern: CompanyQuestionPatternSchema.optional(),
+  resumeHighlights: z.array(z.string()).optional(),
+  resumeWeaknesses: z.array(z.string()).optional(),
+  jdFitPoints: z.array(z.string()).optional(),
+  riskPoints: z.array(z.string()).optional(),
+  strengtheningAdvice: z.array(z.string()).optional(),
+  followUpDirections: z.array(z.string()).optional(),
+  interviewPrepTips: z.array(z.string()).optional(),
+  perQuestion: z.array(PerQuestionSchema.extend({
+    followUpQuestion: z.string().optional(),
+    improvementTip: z.string().optional(),
+  })).min(1),
+});
+
+export type AnalysisResultData = z.infer<typeof AnalysisResultSchemaStrict>;
+export type MatchAnalysisResultData = z.infer<typeof MatchAnalysisResultSchema>;
+
+export function parseCompleteAnalysisJson(raw: string): unknown {
+  const json = extractJsonFromContent(raw);
+  return json === null ? null : JSON.parse(json);
+}
 
 export const AnalysisResultSchemaLoose = z.object({
   overallScore: z.number().min(0).max(100),

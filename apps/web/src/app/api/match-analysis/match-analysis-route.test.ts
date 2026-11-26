@@ -1,12 +1,13 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { createTempDbUrl, listenOnLoopback } from "@/lib/server/test-helpers";
 
 /** 通过 web AnalysisResultSchemaStrict 校验的完整分析结果（match 也复用该 schema）。 */
 const VALID_ANALYSIS = {
   overallScore: 72,
+  jdMatchScore: 68,
   dimensions: { logic: 70, expression: 65, professionalism: 75, structure: 68, depth: 72 },
   strengths: ["项目技术选型有明确的 trade-off 权衡", "回答中能引用具体的数据和指标"],
   weaknesses: ["表达缺乏结构化分层", "对业务背景理解较浅"],
@@ -96,8 +97,20 @@ const VALID_ANALYSIS = {
   },
 };
 
-/** strict 校验失败、但 repairAnalysisResult 后能通过 loose 校验（走 validating -> done repaired 路径）。 */
-const LOOSE_VALID_ANALYSIS = { overallScore: 60, summary: "整体表现中等，主要短板是项目深度。" };
+/** 岗位匹配的提示词不要求通用分析扩展字段和逐题附加说明。 */
+const LOOSE_VALID_ANALYSIS = {
+  ...VALID_ANALYSIS,
+  overallScore: 60,
+  interviewerConcernAnalysis: undefined,
+  roleExpressionAdvice: undefined,
+  aiUsageExpressionAdvice: undefined,
+  companyQuestionPattern: undefined,
+  perQuestion: VALID_ANALYSIS.perQuestion.map((question) => ({
+    ...question,
+    followUpQuestion: undefined,
+    improvementTip: undefined,
+  })),
+};
 
 type Scenario = "stream-ok" | "stream-loose-valid" | "stream-malformed";
 
@@ -106,6 +119,7 @@ let tempDbUrl: string;
 let server: http.Server;
 let port: number;
 let scenario: Scenario = "stream-ok";
+let responseContent: string | undefined;
 let requestBodies: Array<Record<string, unknown>> = [];
 
 async function configureProvider(baseURL: string) {
@@ -157,12 +171,12 @@ beforeAll(async () => {
       const parsed = JSON.parse(body || "{}");
       requestBodies.push(parsed);
       res.writeHead(200, { "Content-Type": "text/event-stream" });
-      const content =
+      const content = responseContent ?? (
         scenario === "stream-ok"
           ? JSON.stringify(VALID_ANALYSIS)
           : scenario === "stream-loose-valid"
             ? JSON.stringify(LOOSE_VALID_ANALYSIS)
-            : "这不是JSON";
+            : "这不是JSON");
       const mid = Math.floor(content.length / 2);
       const firstHalf = content.slice(0, mid);
       const secondHalf = content.slice(mid);
@@ -186,6 +200,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   scenario = "stream-ok";
+  responseContent = undefined;
   requestBodies = [];
   await prisma.aiCallLog.deleteMany({});
   await configureProvider(`http://127.0.0.1:${port}/v1`);
@@ -251,6 +266,32 @@ function parseEvents(frames: string[]): unknown[] {
 }
 
 describe("POST /api/match-analysis (migrated to ai-runtime)", () => {
+  test("SSE preserves explicit overall and JD zeros in analysis and history", async () => {
+    responseContent = JSON.stringify({ ...VALID_ANALYSIS, overallScore: 0, jdMatchScore: 0 });
+    const { POST } = await loadRoute();
+    const events = parseEvents(await collectSse(await POST(postRequest())));
+    const done = events.find((event) => (event as { type?: string }).type === "done") as { dbId: string };
+    expect(done).toMatchObject({ dbId: expect.any(String), result: { overallScore: 0, jdMatchScore: 0 } });
+    expect(await prisma.analysis.findUnique({ where: { id: done.dbId } })).toMatchObject({ overallScore: 0, jdMatchScore: 0 });
+    expect(await prisma.historyRecord.findFirst({ where: { analysisId: done.dbId } })).toMatchObject({ score: 0 });
+  });
+
+  test.each(["overallScore", "jdMatchScore", "dimensions", "truncated"])("SSE rejects incomplete %s without saving derived data", async (field) => {
+    responseContent = field === "truncated"
+      ? JSON.stringify(VALID_ANALYSIS).slice(0, -1)
+      : JSON.stringify({ ...VALID_ANALYSIS, [field]: undefined });
+    const { POST } = await loadRoute();
+    const counts = () => Promise.all([
+      prisma.analysis.count(), prisma.historyRecord.count(), prisma.trainingPlan.count(),
+      prisma.preparationCase.count(), prisma.evidenceChain.count(),
+    ]);
+    const before = await counts();
+    const events = parseEvents(await collectSse(await POST(postRequest())));
+    expect(events).toContainEqual(expect.objectContaining({ type: "error" }));
+    expect(events).not.toContainEqual(expect.objectContaining({ type: "done" }));
+    expect(await counts()).toEqual(before);
+  });
+
   test("SSE success: delta -> done -> [DONE] with pre-migration done fields", async () => {
     scenario = "stream-ok";
     const { POST } = await loadRoute();
@@ -283,20 +324,16 @@ describe("POST /api/match-analysis (migrated to ai-runtime)", () => {
     expect("thinking" in requestBodies[0]).toBe(false);
   });
 
-  test("invalid JSON (strict fail, loose pass): validating -> done(repaired:true)", async () => {
+  test("accepts complete scored output following the match prompt without general analysis extras", async () => {
     scenario = "stream-loose-valid";
     const { POST } = await loadRoute();
     const res = await POST(postRequest());
     const events = parseEvents(await collectSse(res));
-    expect(events.map((e) => (typeof e === "string" ? e : (e as { type: string }).type))).toEqual(["delta", "delta", "validating", "done", "[DONE]"]);
-
-    const validating = events[2] as Record<string, unknown>;
-    expect(validating).toEqual({ type: "validating", message: "validating" });
-
-    const done = events[3] as Record<string, unknown>;
+    expect(events.map((e) => (typeof e === "string" ? e : (e as { type: string }).type))).toEqual(["delta", "delta", "done", "[DONE]"]);
+    const done = events[2] as Record<string, unknown>;
     expect(done.type).toBe("done");
-    expect(done.repaired).toBe(true);
-    expect((done.result as { overallScore: number }).overallScore).toBe(60);
+    expect(done.result).toEqual(JSON.parse(JSON.stringify(LOOSE_VALID_ANALYSIS)));
+    expect(done.saveStatus).toBe("saved");
   });
 
   test("malformed non-JSON output: error(parse_failed) -> [DONE]", async () => {
@@ -345,5 +382,84 @@ describe("POST /api/match-analysis (migrated to ai-runtime)", () => {
     });
     expect(await prisma.resume.count({ where: { userId: user.id } })).toBe(2);
     expect(await prisma.jobDescription.count({ where: { userId: user.id } })).toBe(2);
+  });
+});
+
+describe("match analysis database gate", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function respondWith(output: string) {
+    vi.stubGlobal("fetch", vi.fn(async (_: unknown, init?: RequestInit) => {
+      if (JSON.parse(String(init?.body ?? "{}")).stream === true) {
+        const events = sseFrame({ choices: [{ delta: { content: output }, finish_reason: "stop" }] });
+        return new Response(events + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+      }
+      return Response.json({ choices: [{ message: { content: output }, finish_reason: "stop" }] });
+    }));
+  }
+
+  async function counts() {
+    return Promise.all([
+      prisma.analysis.count(), prisma.historyRecord.count(), prisma.trainingPlan.count(),
+      prisma.preparationCase.count(), prisma.resume.count(), prisma.jobDescription.count(),
+    ]);
+  }
+
+  test("history failure rolls back the match and its inputs, retry persists explicit zero scores", async () => {
+    const { POST } = await loadRoute();
+    respondWith(JSON.stringify({ ...VALID_ANALYSIS, overallScore: 0, jdMatchScore: 0 }));
+    const before = await counts();
+    await prisma.$executeRawUnsafe(
+      'CREATE TRIGGER gate003_fail_match BEFORE INSERT ON "HistoryRecord" ' +
+      "WHEN NEW.type='match_analysis' BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END",
+    );
+    try {
+      const events = parseEvents(await collectSse(await POST(postRequest())));
+      expect(events).toContainEqual(expect.objectContaining({ type: "error", error: "analysis_save_failed" }));
+      expect(events).not.toContainEqual(expect.objectContaining({ type: "done" }));
+      expect(await counts()).toEqual(before);
+    } finally {
+      await prisma.$executeRawUnsafe("DROP TRIGGER gate003_fail_match");
+    }
+
+    const events = parseEvents(await collectSse(await POST(postRequest())));
+    const saved = events.find((event) => (event as { type?: string }).type === "done") as { dbId: string };
+    expect(saved).toMatchObject({ dbId: expect.any(String), saveStatus: "saved" });
+    expect(await prisma.analysis.findUnique({ where: { id: saved.dbId } })).toMatchObject({ overallScore: 0, jdMatchScore: 0 });
+    expect(await prisma.historyRecord.findFirst({ where: { analysisId: saved.dbId } })).toMatchObject({ score: 0 });
+  });
+
+  test.each(["missing total", "truncated"])("%s cannot create a match or its input records", async (defect) => {
+    const { POST } = await loadRoute();
+    const before = await counts();
+    respondWith(defect === "truncated"
+      ? JSON.stringify(VALID_ANALYSIS).slice(0, -1)
+      : JSON.stringify({ ...VALID_ANALYSIS, overallScore: undefined }));
+    const events = parseEvents(await collectSse(await POST(postRequest())));
+    expect(events).toContainEqual(expect.objectContaining({ type: "error" }));
+    expect(events).not.toContainEqual(expect.objectContaining({ type: "done" }));
+    expect(await counts()).toEqual(before);
+  });
+
+  test("a saved request ID replays without new model or history writes", async () => {
+    const { POST } = await loadRoute();
+    vi.stubEnv("AUTH_SECRET", "f".repeat(64));
+    const { createSessionToken } = await import("@/lib/server/auth-service");
+    const user = await prisma.user.create({ data: { name: "isolated match owner" } });
+    const cookie = "mianjingbao_session=" + encodeURIComponent(await createSessionToken(user.id));
+    respondWith(JSON.stringify(VALID_ANALYSIS));
+    const request = () => {
+      const req = postRequest({}, cookie);
+      req.headers.set("x-idempotency-key", "gate003-match-replay");
+      return req;
+    };
+    const initial = parseEvents(await collectSse(await POST(request())));
+    const done = initial.find((event) => (event as { type?: string }).type === "done");
+    expect(done).toMatchObject({ dbId: expect.any(String), saveStatus: "saved" });
+    const snapshot = await counts();
+    const replay = parseEvents(await collectSse(await POST(request())));
+    expect(replay).toContainEqual(done);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await counts()).toEqual(snapshot);
   });
 });

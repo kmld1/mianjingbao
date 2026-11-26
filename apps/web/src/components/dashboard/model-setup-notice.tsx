@@ -46,11 +46,14 @@ export function ModelSetupNotice() {
   if (status !== "missing") return null;
 
   return (
-    <div className={styles.notice} role="status">
+    <div className={styles.notice}>
       <AlertCircle size={17} aria-hidden="true" />
-      <span>{t("modelSetupMissing")}</span>
+      <span role="status">{t("modelSetupMissing")}</span>
       <Link href="/settings#model-settings" className={styles.secondaryButton} prefetch={false}>
         {t("modelSetupAction")}
+      </Link>
+      <Link href="/dashboard/sample" className="workspace-text-link" prefetch={false}>
+        {t("modelSetupSample")}
       </Link>
     </div>
   );

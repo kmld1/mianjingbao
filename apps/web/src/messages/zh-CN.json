@@ -311,7 +311,8 @@
     "kindTransfer": "换题",
     "kindRevision": "重练",
     "skillReason": {
-      "verified": "换题 {original} 分 → {transfer} 分，提升 {delta} 分，标准、难度和评分模型一致。该技能已验证，后续推荐降低优先级，把时间留给其他薄弱项。",
+      "verified": "换题 {original} 分 → {transfer} 分，本次提高 {delta} 分。标准、难度和评分模型一致，当前可以把更多练习时间留给其他薄弱项。",
+      "unchanged": "原题和换题均为 {original} 分。先在原题回答中补一处可验证的证据，再用新题复测。",
       "dropped": "换题 {original} 分 → {transfer} 分，没有保持原题表现。先重练原题，稳定后再用新题复测。",
       "verify_transfer": "原题已记录 {score} 分，完成换题后按同一标准、同一难度对照。",
       "practice_original": "先完成原题，建立可回查出处的第一条证据。",
@@ -589,7 +590,26 @@
     "recentEmpty": "完成一次准备或练习后，记录会出现在这里。",
     "practiceReason": "为什么练这个",
     "modelSetupMissing": "尚未配置模型。AI 分析、模拟面试、训练评分和复盘生成需要先连接本地或云端模型。",
-    "modelSetupAction": "连接模型"
+    "modelSetupAction": "连接模型",
+    "modelSetupSample": "查看离线训练样例"
+  },
+  "practiceSample": {
+    "title": "训练样例",
+    "notice": "这是一个虚构的后端岗位案例，回答和反馈均已预置。查看样例无需连接模型，也不会写入资料库。",
+    "back": "返回工作台",
+    "originalTitle": "原题与回答",
+    "originalQuestion": "说说你为减少订单对账差异做了什么。",
+    "originalAnswer": "我们给订单加了一个定时重试任务，上线两周后，人工核对量少了约 70%。",
+    "evidenceTitle": "证据与练习目标",
+    "evidence": "「我们给订单加了一个定时重试任务」交代了团队做法。面试官还需要知道你负责了哪个决策，以及这项决策为什么有用。",
+    "goal": "用 60 秒重答。说清你亲自做的一个决定、它处理的具体问题，以及用来核对结果的指标。",
+    "transferTitle": "换题复测",
+    "transferQuestion": "说说你如何降低对账导出的内存占用。",
+    "transferAnswer": "我负责实现导出，决定按订单号分批读取和写出记录。原方案一次读入 10 万条记录，峰值内存过高。对同一批数据复测后，峰值从 1.2 GB 降到 300 MB。",
+    "transferFeedback": "这次说清了个人决策、原问题和复测口径。样例中的一次换题只提供一条观察。",
+    "nextTitle": "下一步",
+    "next": "隔天再用一段不同的经历练习，检查能否同样清楚地说明个人贡献和结果。",
+    "connect": "连接模型开始自己的练习"
   },
   "drill": {
     "title": "训练任务",
@@ -1469,7 +1489,8 @@
     "transferTransfer": "换题",
     "transferDelta": "变化 {delta} 分",
     "transferUnverified": "证据不足或标准不一致，待验证",
-    "transferVerified": "换题复测可比，表现稳定",
+    "transferVerified": "这次换题复测的评分高于原题",
+    "transferUnchanged": "原题与换题评分持平，建议补足证据后再练",
     "transferDropped": "换题复测可比，但没有保持原题表现",
     "sourceObservation": "观察出处",
     "title": "成长档案",
@@ -1773,7 +1794,8 @@
     "skillKindTransfer": "换题",
     "skillKindRevision": "重练",
     "skillReason": {
-      "verified": "换题 {original} 分 → {transfer} 分，提升 {delta} 分，标准、难度和评分模型一致。该技能已验证，后续推荐降低优先级。",
+      "verified": "换题 {original} 分 → {transfer} 分，本次提高 {delta} 分。标准、难度和评分模型一致，当前可以把更多练习时间留给其他薄弱项。",
+      "unchanged": "原题和换题均为 {original} 分。先在原题回答中补一处可验证的证据，再用新题复测。",
       "dropped": "换题 {original} 分 → {transfer} 分，没有保持原题表现。先重练原题，稳定后再换题。",
       "verify_transfer": "原题已记录 {score} 分，完成换题后按同一标准、同一难度对照。",
       "practice_original": "还没有可回查的个人贡献作答，先完成一次原题练习建立基线。",

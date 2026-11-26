@@ -709,10 +709,13 @@ model AiCallLog {
   model           String
   modelTier       String   @default("flash")
   isFallback      Boolean  @default(false)
-  promptTokens    Int      @default(0)
-  completionTokens Int     @default(0)
-  totalTokens     Int      @default(0)
-  estimatedCostCNY Float   @default(0)
+  promptTokens    Int?
+  completionTokens Int?
+  totalTokens     Int?
+  estimatedCostCNY Float?
+  usageStatus     String   @default("legacy_unknown")
+  costStatus      String   @default("unknown")
+  requestCount    Int?
   latencyMs       Int      @default(0)
   success         Boolean  @default(true)
   errorCode       String   @default("")

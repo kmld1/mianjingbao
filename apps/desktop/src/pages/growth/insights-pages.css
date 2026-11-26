@@ -1,0 +1,22 @@
+.mjb-insight-filters {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-block-end: 1rem;
+}
+
+.mjb-insight-table {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-block: 0.75rem;
+}
+
+.mjb-insight-table time {
+  white-space: nowrap;
+}
+
+.mjb-insight-table small {
+  display: block;
+  overflow-wrap: anywhere;
+}

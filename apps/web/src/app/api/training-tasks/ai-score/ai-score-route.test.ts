@@ -1,6 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { createTempDbUrl, listenOnLoopback } from "@/lib/server/test-helpers";
 
@@ -24,7 +24,7 @@ const VALID_SCORE_HIGH = {
 
 /** 低分段评分对象：structure 45 < 70，应触发 star_rewrite 追问任务。 */
 const VALID_SCORE_LOW = {
-  score: 62,
+  score: 64,
   feedback: "概念基本正确，但结构不够清晰，举例不够具体。",
   evidence: "回答包含基础概念但缺少取舍说明",
   nextAction: "用 STAR 结构重新组织一次回答",
@@ -43,7 +43,7 @@ let tempDbUrl: string;
 let server: http.Server;
 let port: number;
 let scenario: Scenario = "ok";
-let fixture: typeof VALID_SCORE_HIGH = VALID_SCORE_HIGH;
+let fixture: Record<string, unknown> | string = VALID_SCORE_HIGH;
 let requestCount = 0;
 let requestBodies: Array<Record<string, unknown>> = [];
 let sessionToken = "";
@@ -122,7 +122,7 @@ beforeAll(async () => {
       }
       // ok 或修复轮：返回合法评分对象
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(chatCompletionBody(JSON.stringify(fixture), { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 }));
+      res.end(chatCompletionBody(typeof fixture === "string" ? fixture : JSON.stringify(fixture), { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 }));
     });
   });
   await listenOnLoopback(server);
@@ -495,7 +495,7 @@ describe("POST /api/training-tasks/ai-score (migrated to ai-runtime)", () => {
     const logs = await prisma.aiCallLog.findMany({});
     expect(logs).toHaveLength(1);
     expect(logs[0].success).toBe(true);
-    expect(logs[0].errorCode).toBe("");
+    expect(logs[0]).toMatchObject({ errorCode: "", promptTokens: 105, completionTokens: 52, totalTokens: 157 });
 
     expect(await prisma.evidenceChain.count({})).toBe(1);
   });
@@ -516,7 +516,7 @@ describe("POST /api/training-tasks/ai-score (migrated to ai-runtime)", () => {
     const logs = await prisma.aiCallLog.findMany({});
     expect(logs).toHaveLength(1);
     expect(logs[0].success).toBe(false);
-    expect(logs[0].errorCode).toBe("AI_OUTPUT_INVALID");
+    expect(logs[0]).toMatchObject({ errorCode: "AI_OUTPUT_INVALID", promptTokens: 15, completionTokens: 6, totalTokens: 21 });
     expect(logs[0].providerId).toBe("fake-local");
     expect(logs[0].taskType).toBe("followup");
 
@@ -551,7 +551,7 @@ describe("POST /api/training-tasks/ai-score (migrated to ai-runtime)", () => {
     const res = await POST(postRequest(TEST_TASK_ID));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.data.score).toBe(62);
+    expect(body.data.score).toBe(64);
     expect(body.data.followUpTask).not.toBeNull();
     const ft = body.data.followUpTask;
     expect(ft.isFollowUp).toBe(true);
@@ -614,7 +614,7 @@ describe("POST /api/training-tasks/ai-score (migrated to ai-runtime)", () => {
       sourceKind: "training_attempt",
       scoreSource: "ai_scored",
       rubricKey: "technical_explain",
-      rubricVersion: "v1",
+      rubricVersion: "v2",
       questionText: originalQuestion,
       answerExcerpt: originalAnswer,
       questionDifficulty: "medium",
@@ -639,7 +639,7 @@ describe("POST /api/training-tasks/ai-score (migrated to ai-runtime)", () => {
       evidence: VALID_SCORE_HIGH.evidence,
       scoreSource: "ai_scored",
       rubricKey: "technical_explain",
-      rubricVersion: "v1",
+      rubricVersion: "v2",
     });
     expect(growth.evidenceComparisons).toHaveLength(0);
     // 旧任务卡仍由 trainingEvidenceChain 兼容返回，页面按 taskId 去重
@@ -647,16 +647,16 @@ describe("POST /api/training-tasks/ai-score (migrated to ai-runtime)", () => {
 
     fixture = VALID_SCORE_LOW;
     const reevaluated = await score("reevaluate", { rescore: true, questionId, question: "Explain the core concepts involved in this task and your understanding with application scenarios" });
-    expect(reevaluated).toMatchObject({ attemptId: original.attemptId, attemptKind: "initial", rescored: true, score: 62 });
+    expect(reevaluated).toMatchObject({ attemptId: original.attemptId, attemptKind: "initial", rescored: true, score: 64 });
     expect(await prisma.evidenceChain.count()).toBe(1);
     expect((await prisma.skillProfile.findFirstOrThrow()).evidenceCount).toBe(1);
-    expect((await prisma.trainingPlan.findUniqueOrThrow({ where: { id: TEST_TASK_ID } })).postScore).toBe(62);
+    expect((await prisma.trainingPlan.findUniqueOrThrow({ where: { id: TEST_TASK_ID } })).postScore).toBe(64);
 
     // 同一答案重评不改变首次基线：分数、题目和标准版本都保留首答值
     const rescoredEvidence = await prisma.evidenceChain.findUniqueOrThrow({ where: { id: original.attemptId } });
     expect(rescoredEvidence.score).toBe(88);
     expect(rescoredEvidence.questionText).toBe(originalQuestion);
-    expect(rescoredEvidence.rubricVersion).toBe("v1");
+    expect(rescoredEvidence.rubricVersion).toBe("v2");
     expect(rescoredEvidence.scorerModel).toBe("fake-model");
 
     growth = await getGrowthProfile();
@@ -676,8 +676,8 @@ describe("POST /api/training-tasks/ai-score (migrated to ai-runtime)", () => {
       taskId: TEST_TASK_ID,
       questionText: originalQuestion,
       previous: { attemptId: original.attemptId, score: 88 },
-      latest: { attemptId: revised.attemptId, score: 62 },
-      delta: -26,
+      latest: { attemptId: revised.attemptId, score: 64 },
+      delta: -24,
     });
 
     const transfer = await score("transfer", { rescore: true, questionId, question: "为什么服务端应校验 JWT 的算法白名单？" });
@@ -701,7 +701,7 @@ describe("POST /api/training-tasks/ai-score (migrated to ai-runtime)", () => {
     // 标准版本不一致时对照消失，历史观察仍可读
     await prisma.evidenceChain.update({
       where: { id: revised.attemptId },
-      data: { rubricVersion: "v2" },
+      data: { rubricVersion: "v1" },
     });
     const afterVersionChange = await getGrowthProfile();
     expect(afterVersionChange.evidenceComparisons).toHaveLength(0);
@@ -771,5 +771,96 @@ describe("POST /api/training-tasks/ai-score (migrated to ai-runtime)", () => {
     } finally {
       update.mockRestore();
     }
+  });
+});
+
+describe("正式训练评分契约", () => {
+  let modelReplies: Array<Response | Error>;
+  beforeEach(() => {
+    modelReplies = [];
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      const reply = modelReplies.shift();
+      if (reply instanceof Error) throw reply;
+      if (reply) return reply;
+      const content = typeof fixture === "string" ? fixture : JSON.stringify(fixture);
+      return new Response(chatCompletionBody(content, { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("部分用量保留已知值且费用未知", async () => {
+    modelReplies = [
+      new Response(chatCompletionBody("invalid", { prompt_tokens: 5, completion_tokens: 2, total_tokens: 9 }), {
+        headers: { "Content-Type": "application/json" },
+      }),
+      new Response(chatCompletionBody(JSON.stringify(VALID_SCORE_HIGH)), {
+        headers: { "Content-Type": "application/json" },
+      }),
+    ];
+    const { POST } = await loadRoute();
+    expect((await POST(postRequest(TEST_TASK_ID))).status).toBe(200);
+    expect(await prisma.aiCallLog.findFirst()).toMatchObject({
+      promptTokens: 5, completionTokens: 2, totalTokens: 9, estimatedCostCNY: null,
+      usageStatus: "partial", costStatus: "unknown", requestCount: 2,
+    });
+  });
+
+  test.each([
+    { name: "全零", dims: { accuracy: 0, structure: 0, depth: 0, clarity: 0 }, score: 0 },
+    { name: "满分", dims: { accuracy: 100, structure: 100, depth: 100, clarity: 100 }, score: 100 },
+    { name: "不同维度与半分舍入", dims: { accuracy: 76.5, structure: 80.25, depth: 65, clarity: 70 }, score: 73 },
+  ])("$name：维度完整时可省略模型综合分", async ({ dims, score }) => {
+    fixture = { ...VALID_SCORE_HIGH, score: undefined, rubricBreakdown: dims };
+    const { POST } = await loadRoute();
+    const response = await POST(postRequest(TEST_TASK_ID));
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({ score, rubricBreakdown: dims, task: { postScore: score } });
+    expect(await prisma.evidenceChain.findFirst()).toMatchObject({ score, rubricVersion: "v2", scorerModel: "fake-model" });
+    expect(await prisma.skillProfile.findFirst()).toMatchObject({ score, evidenceCount: 1 });
+  });
+
+  test.each([
+    ["模型总分矛盾", { ...VALID_SCORE_HIGH, score: 10 }],
+    ["维度缺失", { ...VALID_SCORE_HIGH, rubricBreakdown: { accuracy: 90 } }],
+    ["非数字", { ...VALID_SCORE_HIGH, rubricBreakdown: { ...VALID_SCORE_HIGH.rubricBreakdown, depth: "88" } }],
+    ["越界", { ...VALID_SCORE_HIGH, rubricBreakdown: { ...VALID_SCORE_HIGH.rubricBreakdown, depth: 101 } }],
+    ["证据缺失", { ...VALID_SCORE_HIGH, evidence: undefined }],
+    ["JSON 截断", JSON.stringify(VALID_SCORE_HIGH).slice(0, -1)],
+  ] as const)("%s 不写正式记录", async (_name, modelOutput) => {
+    fixture = modelOutput;
+    const { POST } = await loadRoute();
+    const response = await POST(postRequest(TEST_TASK_ID, "invalid-score"));
+    expect(response.status).toBe(502);
+    expect((await response.json()).error).toBe("AI_OUTPUT_INVALID");
+    expect(await prisma.trainingPlan.findUnique({ where: { id: TEST_TASK_ID } })).toMatchObject({ status: "doing", completedAt: null });
+    expect(await prisma.evidenceChain.count()).toBe(0);
+    expect(await prisma.skillProfile.count()).toBe(0);
+    expect(await prisma.eventLog.count({ where: { event: "training_task_completed" } })).toBe(0);
+  });
+
+  test("完成事件写入失败时回滚分数、证据和画像，原请求可以安全重试", async () => {
+    const { POST } = await loadRoute();
+    await prisma.$executeRawUnsafe(
+      'CREATE TRIGGER reject_training_completion BEFORE INSERT ON "EventLog" ' +
+      "WHEN NEW.event = 'training_task_completed' BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END",
+    );
+    try {
+      const response = await POST(postRequest(TEST_TASK_ID, "db-write-retry"));
+      expect(response.status).toBe(500);
+      expect(await prisma.trainingPlan.findUnique({ where: { id: TEST_TASK_ID } })).toMatchObject({ status: "doing", completedAt: null });
+      expect(await prisma.evidenceChain.count()).toBe(0);
+      expect(await prisma.skillProfile.count()).toBe(0);
+    } finally {
+      await prisma.$executeRawUnsafe("DROP TRIGGER reject_training_completion");
+    }
+    const retried = await POST(postRequest(TEST_TASK_ID, "db-write-retry"));
+    expect(retried.status).toBe(200);
+    const replayed = await POST(postRequest(TEST_TASK_ID, "db-write-retry"));
+    expect(replayed.status).toBe(200);
+    expect(await prisma.evidenceChain.count()).toBe(1);
+    expect(await prisma.skillProfile.findFirst()).toMatchObject({ evidenceCount: 1 });
+    expect(await prisma.eventLog.count({ where: { event: "training_task_completed" } })).toBe(1);
   });
 });

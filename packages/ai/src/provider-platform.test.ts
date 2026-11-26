@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   AIError,
   classifyProviderError,
@@ -283,4 +283,52 @@ describe("ai error taxonomy", () => {
     expect(err.providerCode).toBeUndefined();
     expect(err.message).not.toContain(raw.message);
   });
+});
+
+describe("provider connection security", () => {
+  test.each(["openai-compatible", "anthropic-compatible", "deepseek"] as const)(
+    "%s cloud configuration requires HTTPS",
+    (type) => {
+      expect(() => normalizeProviderConfig({
+        id: "cloud", type, networkScope: "cloud", baseURL: "http://example.invalid/v1", model: "test",
+      })).toThrow(/HTTPS/);
+    },
+  );
+
+  test("a cloud preset requires cloud scope", () => {
+    expect(() => normalizeProviderConfig({
+      id: "cloud", type: "deepseek", networkScope: "local", baseURL: "http://127.0.0.1:1234/v1", model: "test",
+    })).toThrow(/云端/);
+  });
+
+  test("the transport checks the same policy for direct callers before constructing a client", async () => {
+    const { createChatTransport } = await import("./transport");
+    expect(() => createChatTransport({ ...DEEPSEEK_PRESET, baseURL: "http://example.invalid/v1" })).toThrow(/HTTPS/);
+    expect(() => createChatTransport({ ...OLLAMA_PRESET, networkScope: "cloud", baseURL: "https://example.invalid/v1" })).toThrow(/本地/);
+    expect(() => createChatTransport(LMSTUDIO_PRESET)).not.toThrow();
+  });
+});
+
+test.each([
+  { type: "openai-compatible", endpoint: "https://example.invalid/v1/chat/completions", header: "authorization", credential: "Bearer test-key" },
+  { type: "anthropic-compatible", endpoint: "https://example.invalid/v1/messages", header: "x-api-key", credential: "test-key" },
+] as const)("$type keeps the credential at the configured HTTPS endpoint and rejects redirects", async ({ type, endpoint, header, credential }) => {
+  const { createChatTransport } = await import("./transport");
+  const fetchMock = vi.fn(async (_input: unknown, init?: RequestInit) => {
+    expect(init?.redirect).toBe("error");
+    return new Response(null, { status: 307, headers: { Location: "https://other.invalid/" } });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const transport = createChatTransport(normalizeProviderConfig({
+      id: "test", type, networkScope: "cloud", baseURL: "https://example.invalid/v1", model: "test", apiKey: "test-key",
+    }));
+    await expect(transport.createChatCompletion({ model: "test", messages: [] })).rejects.toBeInstanceOf(AIError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [input, init] = fetchMock.mock.calls[0];
+    expect(String(input)).toBe(endpoint);
+    expect(new Headers(init?.headers).get(header)).toBe(credential);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

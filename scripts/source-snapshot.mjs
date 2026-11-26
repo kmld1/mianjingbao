@@ -35,6 +35,7 @@ const reviewedAdditions = [
   "apps/web/src/app/api/desktop/drafts/route.test.ts",
   "apps/web/src/app/api/desktop/drafts/route.ts",
   "apps/web/src/app/api/reports/route.ts",
+  "apps/web/src/app/[locale]/dashboard/sample/page.tsx",
   "apps/web/src/app/[locale]/history/history.module.css",
   "apps/web/src/app/[locale]/growth/trend-chart.tsx",
   "apps/web/src/app/[locale]/library/library.module.css",

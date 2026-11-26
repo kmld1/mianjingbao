@@ -1,6 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { createTempDbUrl, listenOnLoopback } from "@/lib/server/test-helpers";
 
@@ -110,6 +110,7 @@ let tempDbUrl: string;
 let server: http.Server;
 let port: number;
 let scenario: Scenario = "stream-ok";
+let responseContent: string | undefined;
 let repairScenario: "ok" | "invalid" = "ok";
 let requestCount = 0;
 let requestBodies: Array<Record<string, unknown>> = [];
@@ -202,7 +203,7 @@ beforeAll(async () => {
       }
 
       if (scenario === "stream-ok") {
-        streamResponse(res, JSON.stringify(VALID_ANALYSIS), { prompt_tokens: 12, completion_tokens: 34, total_tokens: 46 });
+        streamResponse(res, responseContent ?? JSON.stringify(VALID_ANALYSIS), { prompt_tokens: 12, completion_tokens: 34, total_tokens: 46 });
         return;
       }
       if (scenario === "stream-invalid") {
@@ -219,7 +220,7 @@ beforeAll(async () => {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
-            choices: [{ index: 0, message: { role: "assistant", content: JSON.stringify(VALID_ANALYSIS) }, finish_reason: "stop" }],
+            choices: [{ index: 0, message: { role: "assistant", content: responseContent ?? JSON.stringify(VALID_ANALYSIS) }, finish_reason: "stop" }],
             usage: { prompt_tokens: 12, completion_tokens: 34, total_tokens: 46 },
           })
         );
@@ -251,6 +252,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   scenario = "stream-ok";
+  responseContent = undefined;
   repairScenario = "ok";
   requestCount = 0;
   requestBodies = [];
@@ -276,7 +278,7 @@ async function loadRoute() {
   return import("./route");
 }
 
-function postRequest(options: { signal?: AbortSignal; acceptJson?: boolean; ip?: string; resumeText?: string } = {}): Request {
+function postRequest(options: { signal?: AbortSignal; acceptJson?: boolean; ip?: string; resumeText?: string; saveToDb?: boolean } = {}): Request {
   return new Request("http://localhost/api/analyze", {
     method: "POST",
     headers: {
@@ -284,7 +286,7 @@ function postRequest(options: { signal?: AbortSignal; acceptJson?: boolean; ip?:
       "x-forwarded-for": options.ip ?? `203.0.113.${Math.floor(Math.random() * 200) + 1}`,
       ...(options.acceptJson ? { accept: "application/json" } : {}),
     },
-    body: JSON.stringify({ content: "我负责了订单系统重构，使用 Node.js 和 Redis，解决了缓存穿透问题。", jobType: "general", saveToDb: false, resumeText: options.resumeText }),
+    body: JSON.stringify({ content: "我负责了订单系统重构，使用 Node.js 和 Redis，解决了缓存穿透问题。", jobType: "general", saveToDb: options.saveToDb ?? false, resumeText: options.resumeText }),
     ...(options.signal ? { signal: options.signal } : {}),
   });
 }
@@ -314,6 +316,49 @@ function parseEvents(frames: string[]): unknown[] {
 }
 
 describe("POST /api/analyze (migrated to ai-runtime)", () => {
+  test.each(["json", "sse"] as const)("%s saves an explicit zero in analysis and history", async (transport) => {
+    const acceptJson = transport === "json";
+    scenario = acceptJson ? "nonstream-ok" : "stream-ok";
+    responseContent = JSON.stringify({ ...VALID_ANALYSIS, overallScore: 0, dimensions: { ...VALID_ANALYSIS.dimensions, logic: 0 } });
+    const { POST } = await loadRoute();
+    const res = await POST(postRequest({ acceptJson, saveToDb: true }));
+    const done = acceptJson
+      ? (await res.json()).data
+      : parseEvents(await collectSse(res)).find((event) => (event as { type?: string }).type === "done");
+    expect(done).toMatchObject({ dbId: expect.any(String), saveStatus: "saved" });
+    expect(await prisma.analysis.findUnique({ where: { id: done.dbId } })).toMatchObject({ overallScore: 0, logic: 0 });
+    expect(await prisma.historyRecord.findFirst({ where: { analysisId: done.dbId } })).toMatchObject({ score: 0 });
+  });
+
+  test.each([
+    ["json", "missing total"],
+    ["sse", "missing total"],
+    ["json", "truncated"],
+    ["sse", "truncated"],
+  ])("%s rejects %s without creating analysis, history or training", async (transport, defect) => {
+    const acceptJson = transport === "json";
+    scenario = acceptJson ? "nonstream-ok" : "stream-ok";
+    repairScenario = "invalid";
+    responseContent = defect === "truncated"
+      ? JSON.stringify(VALID_ANALYSIS).slice(0, -1)
+      : JSON.stringify({ ...VALID_ANALYSIS, overallScore: undefined });
+    const { POST } = await loadRoute();
+    const counts = () => Promise.all([
+      prisma.analysis.count(), prisma.historyRecord.count(), prisma.trainingPlan.count(),
+      prisma.preparationCase.count(), prisma.evidenceChain.count(),
+    ]);
+    const before = await counts();
+    const res = await POST(postRequest({ acceptJson, saveToDb: true }));
+    if (acceptJson) {
+      expect(res.status).toBe(422);
+    } else {
+      const events = parseEvents(await collectSse(res));
+      expect(events).toContainEqual(expect.objectContaining({ type: "error" }));
+      expect(events).not.toContainEqual(expect.objectContaining({ type: "done" }));
+    }
+    expect(await counts()).toEqual(before);
+  });
+
   test("SSE success: delta -> done -> [DONE], done fields identical to pre-migration contract", async () => {
     scenario = "stream-ok";
     const { POST } = await loadRoute();
@@ -332,7 +377,8 @@ describe("POST /api/analyze (migrated to ai-runtime)", () => {
     expect(JSON.parse(fullContent)).toEqual(VALID_ANALYSIS);
     // done 事件：字段与迁移前完全一致（saveToDb=false 时 dbId/caseId 不出现）
     const done = events[2] as Record<string, unknown>;
-    expect(Object.keys(done)).toEqual(["type", "result", "remaining", "saveStatus", "trainingTasksCreated", "providerMeta"]);
+    // JSON 对象键顺序不属于 SSE 契约；严格比较字段集合，字段值逐项精确断言。
+    expect(Object.keys(done).sort()).toEqual(["type", "result", "remaining", "saveStatus", "trainingTasksCreated", "providerMeta"].sort());
     expect(done.type).toBe("done");
     expect(done.result).toEqual(VALID_ANALYSIS);
     expect(done.remaining).toBe(4);
@@ -367,7 +413,8 @@ describe("POST /api/analyze (migrated to ai-runtime)", () => {
     expect(validating).toEqual({ type: "validating", message: "validating" });
 
     const done = events[3] as Record<string, unknown>;
-    expect(Object.keys(done)).toEqual(["type", "result", "remaining", "saveStatus", "trainingTasksCreated", "providerMeta", "repaired"]);
+    // JSON 对象键顺序不属于 SSE 契约；严格比较字段集合，字段值逐项精确断言。
+    expect(Object.keys(done).sort()).toEqual(["type", "result", "remaining", "saveStatus", "trainingTasksCreated", "providerMeta", "repaired"].sort());
     expect(done.repaired).toBe(true);
     expect(done.result).toEqual(VALID_ANALYSIS);
 
@@ -523,5 +570,157 @@ describe("POST /api/analyze (migrated to ai-runtime)", () => {
     expect(body.success).toBe(false);
     expect(body.error).toBe("AI_PROVIDER_ERROR");
     expect(body.errorCode).toBe("AI_PROVIDER_ERROR");
+  });
+});
+
+describe("analysis database gate", () => {
+  let sequence = 0;
+  const modelData = {
+    ...VALID_ANALYSIS,
+    overallScore: 0,
+    dimensions: { ...VALID_ANALYSIS.dimensions, logic: 30, expression: 40 },
+  };
+
+  function modelResponse(content = JSON.stringify(modelData), stream = false) {
+    if (stream) {
+      return new Response(
+        sseFrame({ choices: [{ delta: { content }, finish_reason: "stop" }] }) + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    }
+    return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+  }
+
+  function modelMock() {
+    return vi.fn(async (_: unknown, init?: RequestInit) => modelResponse(
+      JSON.stringify(modelData), JSON.parse(String(init?.body ?? "{}")).stream === true,
+    ));
+  }
+
+  beforeEach(() => {
+    vi.stubEnv("AUTH_SECRET", "e".repeat(64));
+    vi.stubGlobal("fetch", modelMock());
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function owner() {
+    const { createSessionToken } = await import("@/lib/server/auth-service");
+    const id = (await prisma.user.create({ data: { name: "isolated synthetic owner" } })).id;
+    return { id, cookie: "mianjingbao_session=" + encodeURIComponent(await createSessionToken(id)) };
+  }
+
+  function submission(cookie: string, key: string, sse = false, content = "Synthetic answers for testing transaction integrity only.") {
+    const headers = {
+      "content-type": "application/json",
+      accept: sse ? "text/event-stream" : "application/json",
+      "x-forwarded-for": "203.0.113." + (++sequence),
+      "x-idempotency-key": key,
+      cookie,
+    };
+    return new Request("http://localhost/api/analyze", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        content, resumeText: "Synthetic test resume description only.",
+        companyName: "Example test company", role: "Example role", saveToDb: true,
+      }),
+    });
+  }
+
+  async function counts(userId: string) {
+    const where = { userId };
+    return Promise.all([
+      prisma.analysis.count({ where }), prisma.historyRecord.count({ where }),
+      prisma.trainingPlan.count({ where }), prisma.preparationCase.count({ where }),
+      prisma.resume.count({ where }), prisma.jobDescription.count({ where }),
+      prisma.eventLog.count({ where: { userId, event: "quota_action_attempt" } }),
+    ]);
+  }
+
+  test.each([
+    ["second training insert", 'BEFORE INSERT ON "TrainingPlan" WHEN NEW.weaknessDimension = \'expression\'', false],
+    ["history insert", 'BEFORE INSERT ON "HistoryRecord" WHEN NEW.type = \'analysis\'', false],
+    ["history insert through SSE", 'BEFORE INSERT ON "HistoryRecord" WHEN NEW.type = \'analysis\'', true],
+  ] as const)("%s rolls back the entire submission and allows same-key retry", async (_, trigger, sse) => {
+    const { POST } = await loadRoute();
+    const { id, cookie } = await owner();
+    const key = "gate003-rollback";
+    await prisma.$executeRawUnsafe(
+      'CREATE TRIGGER gate003_fail ' + trigger + " BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END",
+    );
+    try {
+      const failure = await POST(submission(cookie, key, sse));
+      if (sse) {
+        const events = parseEvents(await collectSse(failure));
+        expect(events).toContainEqual(expect.objectContaining({ type: "error", error: "analysis_save_failed" }));
+        expect(events).not.toContainEqual(expect.objectContaining({ type: "done" }));
+      } else {
+        expect(failure.status).toBe(500);
+        expect(await failure.json()).toMatchObject({ error: "analysis_save_failed", errorCode: "database_error" });
+      }
+      expect(await counts(id)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    } finally {
+      await prisma.$executeRawUnsafe("DROP TRIGGER gate003_fail");
+    }
+    const retry = await POST(submission(cookie, key));
+    expect(retry.status).toBe(200);
+    const { data } = await retry.json();
+    expect(data).toMatchObject({ saveStatus: "saved", result: { overallScore: 0 } });
+    expect(await prisma.historyRecord.findFirst({ where: { userId: id } })).toMatchObject({ analysisId: data.dbId, score: 0 });
+    const afterRetry = await counts(id);
+    expect(afterRetry).toEqual([1, 1, expect.any(Number), 1, 1, 1, 1]);
+    expect(afterRetry[2]).toBeGreaterThanOrEqual(2);
+    const replay = await POST(submission(cookie, key));
+    expect((await replay.json()).data.dbId).toBe(data.dbId);
+    expect(await counts(id)).toEqual(afterRetry);
+  });
+
+  test("two concurrent requests commit once and replay the same result across transports", async () => {
+    const { POST } = await loadRoute();
+    const { id, cookie } = await owner();
+    const { cookie: otherCookie, id: otherId } = await owner();
+    const key = "gate003-parallel";
+    let arrivals = 0;
+    let release!: () => void;
+    const bothAtModel = new Promise<void>((resolve) => { release = resolve; });
+    const mock = vi.fn(async (_: unknown, init?: RequestInit) => {
+      if (++arrivals === 2) release();
+      await bothAtModel;
+      return modelResponse(JSON.stringify(modelData), JSON.parse(String(init?.body ?? "{}")).stream === true);
+    });
+    vi.stubGlobal("fetch", mock);
+    const [first, second] = await Promise.all([POST(submission(cookie, key)), POST(submission(cookie, key, true))]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    const { data } = await first.json();
+    const events = parseEvents(await collectSse(second));
+    expect(events).toContainEqual(expect.objectContaining({ type: "done", dbId: data.dbId }));
+    expect(await counts(id)).toEqual([1, 1, expect.any(Number), 1, 1, 1, 1]);
+    expect(mock).toHaveBeenCalledTimes(2);
+
+    const replay = await POST(submission(cookie, key));
+    expect((await replay.json()).data.dbId).toBe(data.dbId);
+    expect(mock).toHaveBeenCalledTimes(2);
+
+    const conflict = await POST(submission(cookie, key, false, "Different synthetic answers with a reused key."));
+    expect(conflict.status).toBe(409);
+    expect(mock).toHaveBeenCalledTimes(2);
+
+    const other = await POST(submission(otherCookie, key));
+    expect(other.status).toBe(200);
+    expect((await other.json()).data.dbId).not.toBe(data.dbId);
+    expect((await counts(otherId))[0]).toBe(1);
+  });
+
+  test.each(["missing total", "truncated"] as const)("%s cannot create derived data", async (defect) => {
+    const { POST } = await loadRoute();
+    const { id, cookie } = await owner();
+    const content = defect === "missing total"
+      ? JSON.stringify({ ...modelData, overallScore: undefined })
+      : JSON.stringify(modelData).slice(0, -1);
+    vi.stubGlobal("fetch", vi.fn(async () => modelResponse(content)));
+    const response = await POST(submission(cookie, "gate003-invalid"));
+    expect(response.status).toBe(422);
+    expect((await counts(id)).slice(0, 6)).toEqual([0, 0, 0, 0, 0, 0]);
   });
 });

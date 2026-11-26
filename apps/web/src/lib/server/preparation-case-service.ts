@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getFeedbackField, getScoreSource, parseFollowUpMetaLocal } from "./training-data-parser";
 
@@ -23,8 +24,8 @@ export async function upsertPreparationCaseForAnalysis(params: {
   jdId?: string;
   company?: string;
   role?: string;
-}) {
-  const jd = params.jdId ? await prisma.jobDescription.findFirst({
+}, db: Prisma.TransactionClient = prisma) {
+  const jd = params.jdId ? await db.jobDescription.findFirst({
     where: { id: params.jdId, userId: params.userId },
     select: { company: true, position: true },
   }) : null;
@@ -32,20 +33,20 @@ export async function upsertPreparationCaseForAnalysis(params: {
   const company = normalizeCaseText(jd?.company || params.company, "未归类");
   const role = normalizeCaseText(jd?.position || params.role, "");
 
-  let existing = params.jdId ? await prisma.preparationCase.findFirst({
+  let existing = params.jdId ? await db.preparationCase.findFirst({
     where: { userId: params.userId, jdId: params.jdId, status: "active" },
     orderBy: { updatedAt: "desc" },
   }) : null;
 
   if (!existing && (company !== "未归类" || role)) {
-    existing = await prisma.preparationCase.findFirst({
+    existing = await db.preparationCase.findFirst({
       where: { userId: params.userId, company, role, status: "active" },
       orderBy: { updatedAt: "desc" },
     });
   }
 
   if (existing) {
-    return prisma.preparationCase.update({
+    return db.preparationCase.update({
       where: { id: existing.id },
       data: {
         company,
@@ -58,7 +59,7 @@ export async function upsertPreparationCaseForAnalysis(params: {
     });
   }
 
-  return prisma.preparationCase.create({
+  return db.preparationCase.create({
     data: {
       userId: params.userId,
       resumeId: params.resumeId || undefined,
@@ -71,8 +72,8 @@ export async function upsertPreparationCaseForAnalysis(params: {
   });
 }
 
-export async function markPreparationCaseAnalyzed(caseId: string, analysisId: string) {
-  return prisma.preparationCase.update({
+export async function markPreparationCaseAnalyzed(caseId: string, analysisId: string, db: Prisma.TransactionClient = prisma) {
+  return db.preparationCase.update({
     where: { id: caseId },
     data: {
       latestAnalysisId: analysisId,

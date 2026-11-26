@@ -1,3 +1,5 @@
+import type { ChatUsage } from "./usage";
+
 export const AI_ERROR_CODES = [
   "AI_NOT_CONFIGURED",
   "AI_PROVIDER_UNREACHABLE",
@@ -5,6 +7,8 @@ export const AI_ERROR_CODES = [
   "AI_MODEL_NOT_FOUND",
   "AI_TIMEOUT",
   "AI_OUTPUT_INVALID",
+  "AI_OUTPUT_TRUNCATED",
+  "AI_OUTPUT_INCOMPLETE",
   "AI_RATE_LIMIT",
   "AI_PROVIDER_ERROR",
   "AI_ABORTED",
@@ -20,6 +24,8 @@ const HTTP_STATUS_BY_CODE: Record<AIErrorCode, number> = {
   AI_MODEL_NOT_FOUND: 502,
   AI_TIMEOUT: 504,
   AI_OUTPUT_INVALID: 502,
+  AI_OUTPUT_TRUNCATED: 422,
+  AI_OUTPUT_INCOMPLETE: 422,
   AI_RATE_LIMIT: 429,
   AI_PROVIDER_ERROR: 502,
   AI_ABORTED: 408,
@@ -38,6 +44,8 @@ export interface AIErrorOptions {
   providerCode?: string;
   /** 内部 metadata（如 repairAttempts），仅日志使用 */
   extra?: Record<string, unknown>;
+  /** Known usage reported before a transport failure. */
+  usage?: ChatUsage | null;
 }
 
 export class AIError extends Error {
@@ -46,6 +54,7 @@ export class AIError extends Error {
   readonly providerStatus?: number;
   readonly providerCode?: string;
   readonly extra?: Record<string, unknown>;
+  readonly usage?: ChatUsage | null;
 
   constructor(code: AIErrorCode, message: string, opts: AIErrorOptions = {}) {
     super(message);
@@ -55,7 +64,14 @@ export class AIError extends Error {
     this.providerStatus = opts.providerStatus;
     this.providerCode = opts.providerCode;
     this.extra = opts.extra;
+    this.usage = opts.usage;
   }
+}
+
+export function isOutputCompletionError(error: unknown): error is AIError & {
+  code: "AI_OUTPUT_TRUNCATED" | "AI_OUTPUT_INCOMPLETE";
+} {
+  return error instanceof AIError && (error.code === "AI_OUTPUT_TRUNCATED" || error.code === "AI_OUTPUT_INCOMPLETE");
 }
 
 function connectionCauseCode(err: unknown): string | undefined {

@@ -355,6 +355,21 @@ describe("training skill service", () => {
     expect(state.evidenceBasis.find((item) => item.attemptId === source.id)?.used).toBe(true);
   });
 
+  test("an equal low score stays comparable without reducing practice priority", async () => {
+    const original = await createSkillTask("original");
+    const transfer = await createSkillTask("transfer");
+    const source = await addEvidence(original.id, { score: 42, attemptKind: "initial", fingerprint: "q-original" });
+    await prisma.trainingPlan.update({ where: { id: transfer.id }, data: { parentTaskId: original.id, sourceObservationId: source.id } });
+    await addEvidence(transfer.id, { score: 42, attemptKind: "transfer", fingerprint: "q-transfer" });
+
+    const state = await service.ensureSkillPracticeTask(userId, { caseId });
+    expect(state.transferComparison?.delta).toBe(0);
+    expect(state.status).toBe("waiting_transfer");
+    expect(state.nextReasonKey).toBe("unchanged");
+    expect(state.recommendation).toBe("practice_again");
+    expect(state.evidenceBasis.filter((item) => item.used)).toHaveLength(2);
+  });
+
   test("different scoring models are not comparable", async () => {
     const original = await createSkillTask("original");
     const transfer = await createSkillTask("transfer");

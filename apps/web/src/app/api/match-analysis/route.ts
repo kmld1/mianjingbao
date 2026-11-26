@@ -1,19 +1,20 @@
+import type { Prisma } from "@/generated/prisma/client";
 import { NextResponse } from "next/server";
-import { AIError, getMatchAnalysisPrompt, httpStatusFor, type ChatMessage, type StreamChunk } from "@mianjingbao/ai";
+import { AIError, getMatchAnalysisPrompt, httpStatusFor, isOutputCompletionError, type ChatMessage, type StreamChunk } from "@mianjingbao/ai";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
-import { safeParseJSON, extractPartialJSON } from "@/lib/json-parser";
 import {
-  AnalysisResultSchemaStrict,
+  MatchAnalysisResultSchema,
   buildRepairPrompt,
-  repairAnalysisResult,
-  validateAnalysisResultLoose,
-  validateAnalysisResultStrict,
+  parseCompleteAnalysisJson,
+  type MatchAnalysisResultData,
 } from "@/lib/schemas";
 import { prisma } from "@/lib/prisma";
 import { corsHeaders } from "../cors";
 import { runAI, runAIStream, type RunMeta } from "@/lib/server/ai-runtime";
-import type { JobType, ScoreDimensions, ProviderMeta } from "@/lib/types";
+import type { JobType, ProviderMeta } from "@/lib/types";
 import { errorResponse } from "@/lib/api-contract";
+import { getRequestActionId } from "@/lib/server/request-attempt-service";
+import { AnalysisRequestConflict, analysisAttemptKey, commitAnalysisResult, getAnalysisAttempt } from "@/lib/server/analysis-attempt-service";
 import { getRequestUserId } from "@/lib/server/auth-service";
 import { assertGlobalAiEnabled, getAiModelAccess } from "@/lib/server/ai-guard";
 import { generateTrainingTasksFromAnalysis } from "@/lib/server/training-task-service";
@@ -21,6 +22,9 @@ import { isSmokeTestRequest } from "@/lib/server/smoke-test-guard";
 import { MAX_RESUME_TEXT_CHARS, MAX_JD_TEXT_CHARS, MAX_MATCH_TOTAL_CHARS } from "@/lib/server/ai-cost-limits";
 import { markPreparationCaseAnalyzed, upsertPreparationCaseForAnalysis } from "@/lib/server/preparation-case-service";
 import { captureHistoryReport } from "@/lib/server/report-service";
+
+type MatchInput = Awaited<ReturnType<typeof resolveMatchInput>>;
+type AttemptKey = ReturnType<typeof analysisAttemptKey>;
 
 export function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: corsHeaders() });
@@ -121,7 +125,7 @@ export async function POST(request: Request) {
     const raw = body as Record<string, unknown>;
     const jobType = raw.jobType as string | undefined;
     const match = await resolveMatchInput(userId, raw);
-    const { resumeText, jdText, companyName, role } = match;
+    const { resumeText, jdText } = match;
 
     if (!resumeText || typeof resumeText !== "string" || resumeText.trim().length < 20) {
       return NextResponse.json(errorResponse("resume_text_too_short", "validation_error"), { status: 400, headers: corsHeaders() });
@@ -140,14 +144,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: "input_too_long", message: "简历和JD总长度过长，请精简后再试。", limit: MAX_MATCH_TOTAL_CHARS, errorCode: "validation_error" }, { status: 400, headers: corsHeaders() });
     }
 
-    const resumeId = match.resumeId ?? (await prisma.resume.create({
-      data: { title: "岗位匹配简历", content: resumeText, isDefault: true, userId },
-      select: { id: true },
-    })).id;
-    const jdId = match.jdId ?? (await prisma.jobDescription.create({
-      data: { company: companyName || "未知公司", position: role || "未知职位", content: jdText, userId },
-      select: { id: true },
-    })).id;
+    const attempt = analysisAttemptKey(userId, getRequestActionId(request, "match_analysis"), [
+      jobType || "general", raw.resumeText, raw.jdText ?? raw.jobDescription, raw.resumeId, raw.jdId,
+      raw.companyName ?? raw.company, raw.role ?? raw.position ?? raw.jdTitle,
+    ], "match_analysis");
+    const replay = await getAnalysisAttempt(attempt);
+    if (replay?.status === "success") {
+      const events = "data: " + JSON.stringify(replay.data) + "\n\ndata: [DONE]\n\n";
+      return new Response(events, { headers: streamHeaders(rateLimitResult.remaining) });
+    }
 
     const systemPrompt = getMatchAnalysisPrompt((jobType as JobType) || "general");
     const userMessage = `【简历】\n${resumeText}\n\n【JD】\n${jdText}`;
@@ -165,11 +170,21 @@ export async function POST(request: Request) {
       messages,
       modelTier: "flash",
       signal: request.signal,
+      requireCompleteOutput: true,
     });
     const preflighted = await preflightFirstChunk(aiStream);
-    return handleSSEStream(preflighted, providerMetaFrom(meta, "match_analysis"), systemPrompt, userMessage, transcript, (jobType as JobType) || "general", rateLimitResult.remaining, resumeId, jdId, companyName, role, userId);
+    return handleSSEStream(preflighted, providerMetaFrom(meta, "match_analysis"), systemPrompt, userMessage, transcript, rateLimitResult.remaining, match, userId, attempt, aiRequestId, request.signal);
   } catch (err) {
+    if (err instanceof AnalysisRequestConflict) {
+      return NextResponse.json(errorResponse(err.message, "conflict"), { status: 409, headers: corsHeaders() });
+    }
     console.error("Match analysis error:", err instanceof AIError ? err.code : "internal_error");
+    if (isOutputCompletionError(err) || (err instanceof AIError && err.code === "AI_STREAM_INTERRUPTED")) {
+      const event = { type: "error", error: err.code, errorCode: err.code, code: err.code };
+      return new Response("data: " + JSON.stringify(event) + "\n\ndata: [DONE]\n\n", {
+        headers: streamHeaders(rateLimitResult.remaining),
+      });
+    }
     if (err instanceof AIError) {
       return NextResponse.json(errorResponse(err.code, "model_error"), { status: httpStatusFor(err.code), headers: corsHeaders() });
     }
@@ -178,107 +193,78 @@ export async function POST(request: Request) {
 }
 
 async function saveMatchAnalysisToDb(
-  data: Record<string, unknown>,
+  db: Prisma.TransactionClient,
+  data: MatchAnalysisResultData,
   transcript: string,
   userId: string,
-  resumeId?: string,
-  jdId?: string,
-  companyName?: string,
-  role?: string
-): Promise<{ analysisId: string | null; caseId: string | null; trainingTasksCreated: number; saveStatus: string }> {
-  let analysisId: string | null = null;
-  let caseId: string | null = null;
-  let trainingTasksCreated = 0;
-  let saveStatus = "failed";
+  input: MatchInput,
+) {
+  const { resumeText, jdText, companyName, role } = input;
+  const resumeId = input.resumeId ?? (await db.resume.create({
+    data: { title: "岗位匹配简历", content: resumeText, isDefault: true, userId },
+    select: { id: true },
+  })).id;
+  const jdId = input.jdId ?? (await db.jobDescription.create({
+    data: { company: companyName || "未知公司", position: role || "未知职位", content: jdText, userId },
+    select: { id: true },
+  })).id;
+  const dims = data.dimensions;
+  const { id: caseId } = await upsertPreparationCaseForAnalysis({ userId, resumeId, jdId, company: companyName, role }, db);
+  const analysis = await db.analysis.create({
+    data: {
+      overallScore: data.overallScore,
+      logic: dims.logic,
+      expression: dims.expression,
+      professionalism: dims.professionalism,
+      structure: dims.structure,
+      depth: dims.depth,
+      summary: String(data.summary || ""),
+      transcript,
+      nextBestAction: String(data.nextBestAction || ""),
+      strengths: JSON.stringify(data.strengths || []),
+      weaknesses: JSON.stringify(data.weaknesses || []),
+      suggestions: JSON.stringify(data.suggestions || []),
+      perQuestion: JSON.stringify(data.perQuestion || []),
+      drillPlan: JSON.stringify(data.drillPlan || []),
+      mockInterviewTopics: JSON.stringify(data.mockInterviewTopics || []),
+      roleFitScore: data.roleFitSummary.fitScore,
+      bestFitRoles: JSON.stringify(data.roleFitSummary.bestFitRoles),
+      gapAnalysis: data.roleFitSummary.gapAnalysis,
+      actionPlan: JSON.stringify(data.actionPlan),
+      resumeHighlights: JSON.stringify(data.resumeHighlights || []),
+      resumeWeaknesses: JSON.stringify(data.resumeWeaknesses || []),
+      jdMatchScore: data.jdMatchScore,
+      jdFitPoints: JSON.stringify(data.jdFitPoints || []),
+      riskPoints: JSON.stringify(data.riskPoints || []),
+      userId,
+      resumeId: resumeId || undefined,
+      jdId: jdId || undefined,
+      caseId: caseId || undefined,
+    },
+  });
 
-  try {
-    const dims = (data.dimensions || {}) as Partial<ScoreDimensions>;
-    const ap = data.actionPlan as Record<string, unknown> | undefined;
-    const rfs = data.roleFitSummary as Record<string, unknown> | undefined;
-    const caseRecord = await upsertPreparationCaseForAnalysis({ userId, resumeId, jdId, company: companyName, role });
-    caseId = caseRecord.id;
 
-    const analysis = await prisma.analysis.create({
-      data: {
-        overallScore: Number(data.overallScore) || 50,
-        logic: dims.logic ?? 50,
-        expression: dims.expression ?? 50,
-        professionalism: dims.professionalism ?? 50,
-        structure: dims.structure ?? 50,
-        depth: dims.depth ?? 50,
-        summary: String(data.summary || ""),
-        transcript,
-        nextBestAction: String(data.nextBestAction || ""),
-        strengths: JSON.stringify(data.strengths || []),
-        weaknesses: JSON.stringify(data.weaknesses || []),
-        suggestions: JSON.stringify(data.suggestions || []),
-        perQuestion: JSON.stringify(data.perQuestion || []),
-        drillPlan: JSON.stringify(data.drillPlan || []),
-        mockInterviewTopics: JSON.stringify(data.mockInterviewTopics || []),
-        roleFitScore: Number(rfs?.fitScore) || 0,
-        bestFitRoles: JSON.stringify(rfs?.bestFitRoles || []),
-        gapAnalysis: String(rfs?.gapAnalysis || ""),
-        actionPlan: JSON.stringify(ap || {}),
-        resumeHighlights: JSON.stringify(data.resumeHighlights || []),
-        resumeWeaknesses: JSON.stringify(data.resumeWeaknesses || []),
-        jdMatchScore: Number(data.jdMatchScore) || 0,
-        jdFitPoints: JSON.stringify(data.jdFitPoints || []),
-        riskPoints: JSON.stringify(data.riskPoints || []),
-        userId,
-        resumeId: resumeId || undefined,
-        jdId: jdId || undefined,
-        caseId: caseId || undefined,
-      },
-    });
+  const history = await db.historyRecord.create({
+    data: {
+      type: "match_analysis",
+      title: `匹配度分析 - ${data.jdMatchScore}分`,
+      summary: String(data.summary || "").slice(0, 200),
+      score: data.overallScore,
+      detail: JSON.stringify(data),
+      userId,
+      analysisId: analysis.id,
+    },
+  });
+  await markPreparationCaseAnalyzed(caseId, analysis.id, db);
+  const trainingTasksCreated = await generateTrainingTasksFromAnalysis(userId, analysis.id, {
+    weakDimensions: (["logic", "expression", "professionalism", "structure", "depth"] as const).filter((k) => dims[k] < 60),
+    topLossReasons: data.weaknesses.map(String),
+    drillPlan: data.drillPlan ?? [],
+    dimensionScores: dims,
+    caseId,
+  }, db);
 
-    analysisId = analysis.id;
-    saveStatus = "saved";
-    await markPreparationCaseAnalyzed(caseId, analysis.id).catch(() => {});
-
-    try {
-      const history = await prisma.historyRecord.create({
-        data: {
-          type: "match_analysis",
-          title: `匹配度分析 - ${Number(data.jdMatchScore) || 0}分`,
-          summary: String(data.summary || "").slice(0, 200),
-          score: Number(data.overallScore) || 50,
-          detail: JSON.stringify(data),
-          userId,
-          analysisId: analysis.id,
-        },
-      });
-      void captureHistoryReport(userId, history.id);
-    } catch {}
-
-    try {
-      const dimsForTraining = (data.dimensions || {}) as Partial<ScoreDimensions>;
-      const weakDimensions = (["logic", "expression", "professionalism", "structure", "depth"] as const)
-        .filter((k) => (dimsForTraining[k] ?? 50) < 60);
-      const topLossReasons = Array.isArray(data.weaknesses) ? data.weaknesses.map(String) : [];
-      const drillPlan = Array.isArray(data.drillPlan) ? data.drillPlan : [];
-      const dimensionScores: Record<string, number> = {};
-      for (const k of ["logic", "expression", "professionalism", "structure", "depth"] as const) {
-        dimensionScores[k] = dimsForTraining[k] ?? 50;
-      }
-
-      const created = await generateTrainingTasksFromAnalysis(userId, analysis.id, {
-        weakDimensions,
-        topLossReasons,
-        drillPlan,
-        dimensionScores,
-        caseId,
-      });
-      trainingTasksCreated = created;
-    } catch (err) {
-      console.error("[match-analysis] TrainingPlan generation failed:", err instanceof Error ? err.message : String(err).slice(0, 200));
-      saveStatus = "saved_training_failed";
-    }
-  } catch (err) {
-    console.error("[match-analysis] Save to DB failed:", err instanceof Error ? err.message : String(err).slice(0, 200));
-    saveStatus = "failed";
-  }
-
-  return { analysisId, caseId, trainingTasksCreated, saveStatus };
+  return { dbId: analysis.id, caseId, historyId: history.id, saveStatus: "saved", trainingTasksCreated };
 }
 
 async function handleSSEStream(
@@ -287,19 +273,18 @@ async function handleSSEStream(
   systemPrompt: string,
   userMessage: string,
   transcript: string,
-  jobType: JobType,
   remaining: number,
-  resumeId: string | undefined,
-  jdId: string | undefined,
-  companyName: string | undefined,
-  role: string | undefined,
-  userId: string
+  input: MatchInput,
+  userId: string,
+  attempt: AttemptKey,
+  aiRequestId: string,
+  signal: AbortSignal,
 ) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
       let fullContent = "";
-      let validationPassed = false;
+      const sendEvent = (event: Record<string, unknown>) => controller.enqueue(encoder.encode("data: " + JSON.stringify(event) + "\n\n"));
 
       try {
         for await (const chunk of response) {
@@ -310,65 +295,53 @@ async function handleSSEStream(
           }
         }
 
-        const parsed = safeParseJSON(fullContent);
+        const parsed = parseCompleteAnalysisJson(fullContent);
+        if (parsed === null) {
+          sendEvent({ type: "error", error: "parse_failed", remaining });
+          return;
+        }
 
-        if (parsed) {
-          const validation = validateAnalysisResultStrict(parsed);
-          if (validation.success) {
-            validationPassed = true;
-            const saved = await saveMatchAnalysisToDb(validation.data, transcript, userId, resumeId, jdId, companyName, role);
-            controller.enqueue(
-              encoder.encode(`data: ${JSON.stringify({ type: "done", result: validation.data, remaining, dbId: saved.analysisId, caseId: saved.caseId, saveStatus: saved.saveStatus, trainingTasksCreated: saved.trainingTasksCreated, providerMeta: { providerId: resolvedRoute.providerId, model: resolvedRoute.model, isFallback: resolvedRoute.isFallback, routeReason: resolvedRoute.routeReason } })}\n\n`)
-            );
-          } else {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "validating", message: "validating" })}\n\n`));
-
-            const repaired = repairAnalysisResult(parsed);
-            const looseValidation = validateAnalysisResultLoose(repaired);
-            if (looseValidation.success && looseValidation.data) {
-              validationPassed = true;
-              const saved = await saveMatchAnalysisToDb(looseValidation.data, transcript, userId, resumeId, jdId, companyName, role);
-              controller.enqueue(
-                encoder.encode(
-                  `data: ${JSON.stringify({ type: "done", result: looseValidation.data, remaining, repaired: true, dbId: saved.analysisId, caseId: saved.caseId, saveStatus: saved.saveStatus, trainingTasksCreated: saved.trainingTasksCreated, providerMeta: { providerId: resolvedRoute.providerId, model: resolvedRoute.model, isFallback: resolvedRoute.isFallback, routeReason: resolvedRoute.routeReason } })}\n\n`
-                )
-              );
-            } else {
-              const fallbackResult = await repairWithFlash(systemPrompt, userMessage, validation.errors);
-              if (fallbackResult) {
-                validationPassed = true;
-                const saved = await saveMatchAnalysisToDb(fallbackResult, transcript, userId, resumeId, jdId, companyName, role);
-                controller.enqueue(
-                  encoder.encode(
-                    `data: ${JSON.stringify({ type: "done", result: fallbackResult, remaining, repaired: true, dbId: saved.analysisId, caseId: saved.caseId, saveStatus: saved.saveStatus, trainingTasksCreated: saved.trainingTasksCreated, providerMeta: { providerId: resolvedRoute.providerId, model: resolvedRoute.model, isFallback: resolvedRoute.isFallback, routeReason: resolvedRoute.routeReason } })}\n\n`
-                  )
-                );
-              } else {
-                const saved = await saveMatchAnalysisToDb(repaired, transcript, userId, resumeId, jdId, companyName, role);
-                controller.enqueue(
-                  encoder.encode(
-                    `data: ${JSON.stringify({ type: "done", result: repaired, remaining, repaired: true, partial: true, partialReason: "ai_response_truncated", dbId: saved.analysisId, caseId: saved.caseId, saveStatus: saved.saveStatus, trainingTasksCreated: saved.trainingTasksCreated, providerMeta: { providerId: resolvedRoute.providerId, model: resolvedRoute.model, isFallback: resolvedRoute.isFallback, routeReason: resolvedRoute.routeReason } })}\n\n`
-                  )
-                );
-              }
-            }
-          }
+        const validation = MatchAnalysisResultSchema.safeParse(parsed);
+        let result: MatchAnalysisResultData | null;
+        if (validation.success) {
+          result = validation.data;
         } else {
-          const partial = extractPartialJSON(fullContent);
-          if (Object.keys(partial).length > 0) {
-            const repaired = repairAnalysisResult(partial);
-            const saved = await saveMatchAnalysisToDb(repaired, transcript, userId, resumeId, jdId, companyName, role);
-            controller.enqueue(
-              encoder.encode(`data: ${JSON.stringify({ type: "done", result: repaired, remaining, repaired: true, partial: true, partialReason: "ai_response_truncated", dbId: saved.analysisId, caseId: saved.caseId, saveStatus: saved.saveStatus, trainingTasksCreated: saved.trainingTasksCreated, providerMeta: { providerId: resolvedRoute.providerId, model: resolvedRoute.model, isFallback: resolvedRoute.isFallback, routeReason: resolvedRoute.routeReason } })}\n\n`)
-            );
+          sendEvent({ type: "validating", message: "validating" });
+          const issues = validation.error.issues.map(({ path, message }) => path.join(".") + ": " + message);
+          result = await repairWithFlash(systemPrompt, userMessage, issues, { userId, requestId: aiRequestId, signal });
+        }
+        if (!result) {
+          sendEvent({ type: "error", error: "parse_failed", code: "AI_OUTPUT_INVALID", remaining });
+          return;
+        }
+        try {
+          const validResult = result;
+          const committed = await commitAnalysisResult(attempt, async (db) => {
+            const { historyId, ...saved } = await saveMatchAnalysisToDb(db, validResult, transcript, userId, input);
+            return {
+              data: {
+                type: "done", result: validResult, remaining, ...saved, providerMeta: resolvedRoute,
+                ...(!validation.success ? { repaired: true } : {}),
+              },
+              historyId,
+            };
+          });
+          if (committed.historyId) void captureHistoryReport(userId, committed.historyId);
+          sendEvent(committed.data);
+        } catch (error) {
+          if (error instanceof AnalysisRequestConflict) {
+            sendEvent({ type: "error", error: error.message, code: "conflict", remaining });
           } else {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "error", error: "parse_failed", remaining })}\n\n`));
+            console.error("[match-analysis] analysis_save_failed");
+            sendEvent({ type: "error", error: "analysis_save_failed", code: "database_error", remaining });
           }
         }
       } catch (err) {
         console.error("Match analysis stream error:", err instanceof AIError ? err.code : "internal_error");
-        if (!validationPassed) {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "error", error: "service_error" })}\n\n`));
+        if (isOutputCompletionError(err) || (err instanceof AIError && err.code === "AI_STREAM_INTERRUPTED")) {
+          sendEvent({ type: "error", error: err.code, errorCode: err.code, code: err.code, remaining });
+        } else {
+          sendEvent({ type: "error", error: "service_error" });
         }
       } finally {
         controller.enqueue(encoder.encode("data: [DONE]\n\n"));
@@ -377,22 +350,25 @@ async function handleSSEStream(
     },
   });
 
-  return new Response(stream, {
-    headers: {
-      ...corsHeaders(),
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-      "X-RateLimit-Remaining": String(remaining),
-    },
-  });
+  return new Response(stream, { headers: streamHeaders(remaining) });
+}
+
+function streamHeaders(remaining: number) {
+  return {
+    ...corsHeaders(),
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+    "X-RateLimit-Remaining": String(remaining),
+  };
 }
 
 async function repairWithFlash(
   originalSystemPrompt: string,
   content: string,
-  validationErrors: string[]
-): Promise<Record<string, unknown> | null> {
+  validationErrors: string[],
+  request: { userId: string; requestId: string; signal: AbortSignal },
+): Promise<MatchAnalysisResultData | null> {
   try {
     const repairPrompt = buildRepairPrompt(validationErrors);
     const { data } = await runAI({
@@ -404,11 +380,14 @@ async function repairWithFlash(
         { role: "assistant", content: "My previous JSON output had missing fields, I will fix it now." },
         { role: "user", content: repairPrompt },
       ],
-      schema: AnalysisResultSchemaStrict,
+      schema: MatchAnalysisResultSchema,
       maxRepairRounds: 1,
+      requireCompleteOutput: true,
+      ...request,
     });
-    return data as Record<string, unknown>;
+    return data;
   } catch (err) {
+    if (isOutputCompletionError(err)) throw err;
     console.error("Match analysis repair with flash failed:", err instanceof AIError ? err.code : "internal_error");
     return null;
   }

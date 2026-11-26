@@ -204,7 +204,12 @@ describe("generateCareerStrategy (migrated to ai-runtime)", () => {
     const logs = await prisma.aiCallLog.findMany({});
     expect(logs).toHaveLength(1);
     expect(logs[0].success).toBe(true);
-    expect(logs[0].totalTokens).toBe(150);
+    // CLOSE-002：首轮无效输出与修复轮次均计入同一条日志（每轮 100+50）。
+    expect(logs[0].promptTokens).toBe(200);
+    expect(logs[0].completionTokens).toBe(100);
+    expect(logs[0].totalTokens).toBe(300);
+    expect(logs[0].usageStatus).toBe("complete");
+    expect(logs[0].requestCount).toBe(2);
   });
 
   test("AI 校验始终失败: 回退规则生成，source=fallback，meta 标记 fallback", async () => {

@@ -72,3 +72,8 @@ apps/web/dev.db-shm
 
 # local development runtime
 apps/web/data/
+
+# MJB-NEXT M1 (Tauri) build artifacts
+apps/desktop/dist/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/

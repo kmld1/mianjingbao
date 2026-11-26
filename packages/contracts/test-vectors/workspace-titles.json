@@ -1,0 +1,56 @@
+[
+  {
+    "name": "018 non-BMP reproduction",
+    "character": "🧩",
+    "repeat": 64,
+    "valid": true
+  },
+  {
+    "name": "Unicode scalar upper bound",
+    "character": "🧩",
+    "repeat": 120,
+    "valid": true
+  },
+  {
+    "name": "Unicode scalar overflow",
+    "character": "🧩",
+    "repeat": 121,
+    "valid": false
+  },
+  {
+    "name": "ASCII upper bound",
+    "character": "W",
+    "repeat": 120,
+    "valid": true
+  },
+  {
+    "name": "two scalars per decomposed grapheme",
+    "character": "é",
+    "repeat": 61,
+    "valid": false
+  },
+  {
+    "name": "Unicode NEL whitespace",
+    "character": "",
+    "repeat": 1,
+    "valid": false
+  },
+  {
+    "name": "ideographic whitespace",
+    "character": "　",
+    "repeat": 1,
+    "valid": false
+  },
+  {
+    "name": "non-whitespace BOM scalar",
+    "character": "﻿",
+    "repeat": 1,
+    "valid": true
+  },
+  {
+    "name": "empty",
+    "character": "x",
+    "repeat": 0,
+    "valid": false
+  }
+]

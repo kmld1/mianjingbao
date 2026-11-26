@@ -1,17 +1,43 @@
 {
   "name": "@mianjingbao/desktop",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "面经宝桌面壳：Electron + 随包 Next.js standalone 运行时",
+  "description": "面经宝桌面壳：Electron + 随包 Next.js standalone 运行时（旧版基线）；M1 起在 src/ 与 src-tauri/ 建立 Tauri 2 新架构",
   "main": "main.js",
   "scripts": {
     "stage": "node scripts/stage.mjs",
     "pack:win": "electron-builder --win nsis --config electron-builder.yml --publish never",
     "pack:win:dir": "electron-builder --win dir --config electron-builder.yml --publish never",
-    "pack:mac": "electron-builder --mac dmg --config electron-builder.yml --publish never"
+    "pack:mac": "electron-builder --mac dmg --config electron-builder.yml --publish never",
+    "dev:ui": "vite",
+    "build:ui": "tsc --noEmit && vite build",
+    "preview:ui": "vite preview",
+    "typecheck:ui": "tsc --noEmit",
+    "test:ui": "vitest run",
+    "dev:tauri": "tauri dev",
+    "build:tauri": "tauri build"
+  },
+  "dependencies": {
+    "@mianjingbao/contracts": "*",
+    "@tanstack/react-query": "^5.107.1",
+    "@tauri-apps/api": "^2.12.4",
+    "lucide-react": "^1.72.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "react-router-dom": "^7.18.5"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.12.4",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.0",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5.1.0",
     "electron": "45.2.2",
-    "electron-builder": "26.18.0"
+    "electron-builder": "26.18.0",
+    "jsdom": "^27.0.0",
+    "typescript": "^5",
+    "vite": "^8.3.8",
+    "vitest": "^4.1.12"
   }
 }

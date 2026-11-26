@@ -311,7 +311,8 @@
     "kindTransfer": "Transfer",
     "kindRevision": "Revision",
     "skillReason": {
-      "verified": "Transfer moved from {original} to {transfer} (+{delta}) with the same rubric, difficulty, and scoring model. This skill is verified; deprioritize it and spend today's practice on weaker areas.",
+      "verified": "This retest rose from {original} to {transfer} (+{delta}) with the same rubric, difficulty, and scoring model. You can spend more practice time on other weak areas for now.",
+      "unchanged": "Both answers scored {original}. Add one verifiable detail to the original answer, then try a new question.",
       "dropped": "Transfer moved from {original} to {transfer}, so the original level did not hold. Practice the original again before another transfer.",
       "verify_transfer": "The original is saved at {score}. Complete a transfer under the same rubric and difficulty.",
       "practice_original": "Complete the original question first to establish one traceable baseline.",
@@ -589,7 +590,26 @@
     "recentEmpty": "Your preparation and practice will appear here.",
     "practiceReason": "Why this practice",
     "modelSetupMissing": "No model is configured. AI analysis, mock interviews, training scores, and report generation need a local or cloud model first.",
-    "modelSetupAction": "Connect a model"
+    "modelSetupAction": "Connect a model",
+    "modelSetupSample": "View an offline practice example"
+  },
+  "practiceSample": {
+    "title": "Practice example",
+    "notice": "This fictional backend interview uses prepared answers and feedback. You can view it without a model, and it leaves your library untouched.",
+    "back": "Back to workbench",
+    "originalTitle": "Original question and answer",
+    "originalQuestion": "What did you do to reduce order reconciliation discrepancies?",
+    "originalAnswer": "We added a scheduled retry job for orders. Two weeks after launch, manual checks were down by about 70%.",
+    "evidenceTitle": "Evidence and practice goal",
+    "evidence": "“We added a scheduled retry job” describes the team's approach. The interviewer still needs to hear which decision you owned and why it helped.",
+    "goal": "Answer again in 60 seconds. Name one decision you made, the specific problem it addressed, and the metric you checked.",
+    "transferTitle": "Check with a new question",
+    "transferQuestion": "How did you reduce memory use in a reconciliation export?",
+    "transferAnswer": "I implemented the export and chose to read and write records in batches by order ID. The original export loaded all 100,000 records at once and used too much memory. On the same dataset, peak memory fell from 1.2 GB to 300 MB.",
+    "transferFeedback": "This answer identifies the personal decision, the problem, and how the result was checked. A single follow-up question provides one observation.",
+    "nextTitle": "Next step",
+    "next": "Try again the next day with a different experience. Check whether you can describe your own contribution and the result just as clearly.",
+    "connect": "Connect a model to start your own practice"
   },
   "drill": {
     "title": "Drill Tasks",
@@ -1469,7 +1489,8 @@
     "transferTransfer": "Transfer",
     "transferDelta": "{delta} points",
     "transferUnverified": "Insufficient or incomparable evidence — pending verification",
-    "transferVerified": "Comparable transfer result; the level held",
+    "transferVerified": "This comparable retest scored higher than the original",
+    "transferUnchanged": "Both answers scored the same. Add verifiable evidence and practice again.",
     "transferDropped": "Comparable transfer result; the original level did not hold",
     "sourceObservation": "Observation source",
     "title": "Growth record",
@@ -1773,7 +1794,8 @@
     "skillKindTransfer": "Transfer",
     "skillKindRevision": "Revision",
     "skillReason": {
-      "verified": "Transfer moved from {original} to {transfer} (+{delta}) with the same rubric, difficulty, and scoring model. This skill is verified and deprioritized.",
+      "verified": "This retest rose from {original} to {transfer} (+{delta}) with the same rubric, difficulty, and scoring model. You can spend more practice time on other weak areas for now.",
+      "unchanged": "Both answers scored {original}. Add one verifiable detail to the original answer, then try a new question.",
       "dropped": "Transfer moved from {original} to {transfer}, so the original level did not hold. Practice the original before another transfer.",
       "verify_transfer": "The original is saved at {score}. Complete a transfer under the same rubric and difficulty.",
       "practice_original": "No traceable personal-contribution answer yet. Complete the original to establish a baseline.",

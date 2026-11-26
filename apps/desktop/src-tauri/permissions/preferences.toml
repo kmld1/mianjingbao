@@ -1,0 +1,18 @@
+[[permission]]
+identifier = "allow-app-preferences"
+description = "Allow local app information and preferences commands in the main webview."
+commands.allow = [
+  "app_info",
+  "health_check",
+  "get_theme_preference",
+  "set_theme_preference",
+  "get_accent_preference",
+  "set_accent_preference",
+  "get_locale_preference",
+  "set_locale_preference",
+  "get_window_layout",
+  "set_window_layout",
+  "set_sidebar_collapsed",
+  "get_workspace_session",
+  "set_workspace_session",
+]

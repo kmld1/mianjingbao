@@ -4,7 +4,28 @@
  * 评分入口（ai-score）与训练任务展示（training-tasks）共用同一份定义；
  * 评分标准、权重或含义变化时提升 TRAINING_RUBRIC_VERSION，历史证据保持原版本。
  */
-export const TRAINING_RUBRIC_VERSION = "v1";
+// v1 relied on model totals. v2 calculates the formal score in application code.
+export const TRAINING_RUBRIC_VERSION = "v2";
+
+const GENERIC_SCORE_WEIGHTS = { relevance: 30, structure: 25, specificity: 25, resilience: 20 };
+const SCORE_WEIGHTS_BY_TASK_TYPE: Record<string, Record<string, number>> = {
+  technical_explain: { accuracy: 30, structure: 20, depth: 30, clarity: 20 },
+  project_deep_dive: { projectContext: 15, responsibility: 20, technicalDepth: 30, problemSolving: 20, resultMetrics: 15 },
+  star_rewrite: { situation: 15, task: 15, action: 30, result: 25, relevance: 15 },
+};
+
+export function getTrainingScoreWeights(taskType: string): Readonly<Record<string, number>> {
+  return SCORE_WEIGHTS_BY_TASK_TYPE[taskType] ?? GENERIC_SCORE_WEIGHTS;
+}
+
+/** 各维度最多两位小数。按百分比求和后只舍入一次，半分向上，正式成绩为整数。 */
+export function calculateTrainingScore(weights: Readonly<Record<string, number>>, breakdown: Record<string, number>): number {
+  const weightedHundredths = Object.entries(weights).reduce(
+    (sum, [dimension, weight]) => sum + Math.round(breakdown[dimension] * 100) * weight,
+    0,
+  );
+  return Math.round(weightedHundredths / 10_000);
+}
 
 export interface TrainingRubric {
   key: string;

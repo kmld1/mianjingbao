@@ -370,9 +370,9 @@ export default function DashboardPage() {
                   {skillPractice?.status === "unverified" && (
                     <p className={styles.weakness}>{t("skillPendingVerification")}</p>
                   )}
-                  {skillPractice?.transferComparison && skillPractice.transferComparison.delta >= 0 && (
+                  {skillPractice?.transferComparison && skillPractice.transferComparison.delta > 0 && (
                     <p className={styles.weakness}>
-                      {t("skillTransferVerified", { delta: `${skillPractice.transferComparison.delta > 0 ? "+" : ""}${skillPractice.transferComparison.delta}` })}
+                      {t("skillTransferVerified", { delta: `+${skillPractice.transferComparison.delta}` })}
                     </p>
                   )}
                   </details>}

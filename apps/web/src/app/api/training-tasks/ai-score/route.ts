@@ -10,7 +10,7 @@ import type { ZodType } from "zod";
 import { runAI } from "@/lib/server/ai-runtime";
 import { getRequestActionId } from "@/lib/server/request-attempt-service";
 import { MAX_AI_SCORE_QUESTION_CHARS, MAX_AI_SCORE_ANSWER_CHARS } from "@/lib/server/ai-cost-limits";
-import { getTrainingRubric } from "@/lib/server/training-rubrics";
+import { calculateTrainingScore, getTrainingScoreWeights, getTrainingRubric } from "@/lib/server/training-rubrics";
 import enMessages from "@/messages/en.json";
 import zhMessages from "@/messages/zh-CN.json";
 
@@ -41,7 +41,7 @@ async function replayTrainingScore(operationId: string | undefined, requestFinge
 const ANSWER_EXCERPT_MAX_CHARS = 240;
 
 type ScoreAiResult = {
-  score: number;
+  score?: number;
   feedback: string;
   evidence: string;
   nextAction: string;
@@ -72,7 +72,7 @@ const SCORE_SYSTEM_PROMPTS: Record<string, string> = {
 
 评分要求：
 1. 根据评分标准逐项评估，给出每个维度的 0-100 分
-2. 综合分数 = 四个维度的加权平均（accuracy 30%, structure 20%, depth 30%, clarity 20%）
+2. 分维度得分最多保留两位小数。综合分由程序计算，请省略 score。
 3. feedback 要具体指出回答的优点和不足，至少 50 字
 4. evidence 是用户回答的摘要，最多 200 字，不能直接复制原文
 5. nextAction 给出下一步训练建议
@@ -80,7 +80,6 @@ ${SCORE_COACH_RULES}
 
 输出 JSON 格式：
 {
-  "score": 0-100,
   "feedback": "具体评价",
   "evidence": "回答摘要",
   "nextAction": "下一步建议",
@@ -97,7 +96,7 @@ ${SCORE_COACH_RULES}
 
 评分要求：
 1. 根据评分标准逐项评估，给出每个维度的 0-100 分
-2. 综合分数 = 五个维度的加权平均（projectContext 15%, responsibility 20%, technicalDepth 30%, problemSolving 20%, resultMetrics 15%）
+2. 分维度得分最多保留两位小数。综合分由程序计算，请省略 score。
 3. feedback 要具体指出回答的优点和不足，至少 50 字
 4. evidence 是用户回答的摘要，最多 200 字，不能直接复制原文
 5. nextAction 给出下一步训练建议
@@ -105,7 +104,6 @@ ${SCORE_COACH_RULES}
 
 输出 JSON 格式：
 {
-  "score": 0-100,
   "feedback": "具体评价",
   "evidence": "回答摘要",
   "nextAction": "下一步建议",
@@ -123,7 +121,7 @@ ${SCORE_COACH_RULES}
 
 评分要求：
 1. 根据评分标准逐项评估，给出每个维度的 0-100 分
-2. 综合分数 = 五个维度的加权平均（situation 15%, task 15%, action 30%, result 25%, relevance 15%）
+2. 分维度得分最多保留两位小数。综合分由程序计算，请省略 score。
 3. feedback 要具体指出回答的优点和不足，至少 50 字
 4. evidence 是用户回答的摘要，最多 200 字，不能直接复制原文
 5. nextAction 给出下一步训练建议
@@ -131,7 +129,6 @@ ${SCORE_COACH_RULES}
 
 输出 JSON 格式：
 {
-  "score": 0-100,
   "feedback": "具体评价",
   "evidence": "回答摘要",
   "nextAction": "下一步建议",
@@ -149,7 +146,7 @@ ${SCORE_COACH_RULES}
 
 评分要求：
 1. 根据评分标准逐项评估，给出每个维度的 0-100 分
-2. 综合分数 = 四个维度的加权平均（relevance 30%, structure 25%, specificity 25%, resilience 20%）
+2. 分维度得分最多保留两位小数。综合分由程序计算，请省略 score。
 3. feedback 要具体指出回答的优点和不足，至少 50 字
 4. evidence 是用户回答的摘要，最多 200 字，不能直接复制原文
 5. nextAction 给出下一步训练建议
@@ -157,7 +154,6 @@ ${SCORE_COACH_RULES}
 
 输出 JSON 格式：
 {
-  "score": 0-100,
   "feedback": "具体评价",
   "evidence": "回答摘要",
   "nextAction": "下一步建议",
@@ -290,16 +286,23 @@ export async function POST(request: Request) {
       },
     ];
 
-    const { data, meta } = await runAI<ScoreAiResult>({
+    const weights = getTrainingScoreWeights(task.taskType);
+    const scoreSchema = (SCORE_SCHEMA_BY_TASK_TYPE[task.taskType] ?? GenericTrainingScoreSchema)
+      .refine(({ score, rubricBreakdown }) => score === undefined || Math.round(score) === calculateTrainingScore(weights, rubricBreakdown), {
+        path: ["score"],
+        message: "综合分与维度加权结果不一致，请省略 score。",
+      });
+    const { data: aiResult, meta } = await runAI<ScoreAiResult>({
       taskType: "followup",
       userId,
       requestId: crypto.randomUUID(),
       modelTier: "flash",
       messages,
-      schema: (SCORE_SCHEMA_BY_TASK_TYPE[task.taskType] ?? GenericTrainingScoreSchema) as ZodType<ScoreAiResult>,
+      schema: scoreSchema,
+      rejectTruncatedOutput: true,
       signal: request.signal,
     });
-    const aiResult: ScoreAiResult = { ...data, rubricBreakdown: data.rubricBreakdown };
+    const score = calculateTrainingScore(weights, aiResult.rubricBreakdown);
 
     const isPro = true;
 
@@ -322,7 +325,7 @@ export async function POST(request: Request) {
     const operationResult = {
       taskId,
       caseId: task.caseId || "",
-      score: aiResult.score,
+      score,
       scoreSource: "ai_scored",
       rubricBreakdown: aiResult.rubricBreakdown,
       feedback: aiResult.feedback,
@@ -338,7 +341,7 @@ export async function POST(request: Request) {
     };
 
     const saved = await saveTrainingAttemptScore(userId, taskId, {
-      score: aiResult.score,
+      score,
       feedback: feedbackLines,
       nextAction: aiResult.nextAction,
       questionFingerprint,
@@ -370,7 +373,7 @@ export async function POST(request: Request) {
     if (saved.firstCompletion && !task.skillKey) {
       const followUp = await generateFollowUpTrainingFromCompletedTask(userId, taskId, {
         taskType: task.taskType,
-        postScore: aiResult.score,
+        postScore: score,
         rubricBreakdown: aiResult.rubricBreakdown,
         scoreSource: "ai_scored",
         weaknessDimension: task.weaknessDimension,

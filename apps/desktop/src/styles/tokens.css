@@ -1,0 +1,186 @@
+/**
+ * Design Tokens —— 从旧版 `apps/web/src/app/globals.css` 逐值迁移。
+ *
+ * 约束（见 docs/design/UI_BASELINE.md 与 DESIGN_SYSTEM.md）：
+ * - 数值只能来自现有实现或经审查确定；
+ * - 不得新增品牌色、渐变、光晕、装饰阴影；
+ * - 浅色/深色两套必须成对维护；
+ * - 页面与组件只引用本文件，不得自建颜色/间距/圆角。
+ */
+
+:root {
+  /* 布局 */
+  --mjb-page-width: 1180px;
+  --mjb-page-gutter: 32px;
+  --mjb-page-top: 28px;
+  --mjb-heading-size: 24px;
+  --mjb-heading-gap: 26px;
+  --mjb-sidebar-width: 216px;
+  --mjb-sidebar-collapsed: 64px;
+  --mjb-titlebar-height: 40px;
+  --mjb-chrome-height: 40px;
+
+  /* 间距尺度 */
+  --mjb-space-1: 4px;
+  --mjb-space-2: 8px;
+  --mjb-space-3: 12px;
+  --mjb-space-4: 16px;
+  --mjb-space-5: 20px;
+  --mjb-space-6: 24px;
+  --mjb-space-7: 32px;
+
+  /* 控件尺寸 */
+  --mjb-control-height: 32px;
+  --mjb-control-height-sm: 28px;
+  --mjb-control-height-lg: 36px;
+  --mjb-settings-row-height: 48px;
+  --mjb-tab-min-width: 120px;
+  --mjb-tab-max-width: 220px;
+
+  /* 平台安全区（唯一来源；页面不得出现平台坐标） */
+  --mjb-chrome-leading-inset: 0px;
+  --mjb-chrome-controls-inset: 0px;
+  --mjb-chrome-sidebar-collapsed: var(--mjb-sidebar-collapsed);
+
+  /* 字体 */
+  --mjb-font-sans: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --mjb-font-mono: ui-monospace, "Cascadia Mono", "SF Mono", monospace;
+
+  /* 圆角（语义） */
+  --mjb-radius-control: 6px;
+  --mjb-radius-nav: 7px;
+  --mjb-radius-panel: 10px;
+  --mjb-radius-dialog: 14px;
+  --mjb-radius-pill: 9999px;
+
+  /* 层级：只表达真实叠放顺序，不得用于掩盖结构错误 */
+  --mjb-z-sidebar: 20;
+  --mjb-z-chrome: 30;
+  --mjb-z-dropdown: 40;
+  --mjb-z-overlay: 60;
+
+  /* 动效 */
+  --mjb-motion-fast: 120ms;
+  --mjb-motion-base: 180ms;
+  --mjb-motion-ease: cubic-bezier(0.2, 0, 0.2, 1);
+
+  color-scheme: light;
+  --mjb-background: #f8f7f4;
+  --mjb-foreground: #252b27;
+  --mjb-card: #ffffff;
+  --mjb-muted: #eeede8;
+  --mjb-muted-foreground: #5e665f;
+  --mjb-border: #dcded5;
+  --mjb-input: #cdd1c8;
+  --mjb-primary: #315f4c;
+  --mjb-primary-foreground: #ffffff;
+  --mjb-sidebar: #efeee9;
+  --mjb-sidebar-foreground: #252b27;
+  --mjb-sidebar-accent: #e8eee8;
+  --mjb-sidebar-border: #dcded5;
+  --mjb-focus-ring: rgb(49 95 76 / 0.3);
+  --mjb-success: #10b981;
+  --mjb-warning: #f59e0b;
+  --mjb-danger: #ef4444;
+  --mjb-hover-overlay: rgb(49 95 76 / 0.04);
+  --mjb-pressed-overlay: rgb(49 95 76 / 0.08);
+
+  /* 语义别名：不引入新颜色，只复用已有值 */
+  --mjb-secondary: var(--mjb-muted);
+  --mjb-secondary-foreground: var(--mjb-foreground);
+  --mjb-accent: var(--mjb-sidebar-accent);
+  --mjb-accent-foreground: var(--mjb-primary);
+  --mjb-popover: var(--mjb-card);
+  --mjb-popover-foreground: var(--mjb-foreground);
+  --mjb-ring: var(--mjb-border);
+  --mjb-skeleton: var(--mjb-muted);
+  --mjb-overlay: rgb(0 0 0 / 0.1);
+
+  /* 评分与图表 */
+  --mjb-score-excellent: #10b981;
+  --mjb-score-good: #315f4c;
+  --mjb-score-warning: #f59e0b;
+  --mjb-score-poor: #ef4444;
+  --mjb-chart-1: #315f4c;
+  --mjb-chart-2: #548672;
+  --mjb-chart-3: #5e665f;
+  --mjb-chart-4: #5e665f;
+  --mjb-chart-5: #ef4444;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --mjb-background: #191c1a;
+  --mjb-foreground: #e8eae4;
+  --mjb-card: #252b27;
+  --mjb-muted: #252b27;
+  --mjb-muted-foreground: #aeb7af;
+  --mjb-border: #3b443d;
+  --mjb-input: #48554b;
+  --mjb-primary: #a3cab3;
+  --mjb-primary-foreground: #19281f;
+  --mjb-sidebar: #202420;
+  --mjb-sidebar-foreground: #e8eae4;
+  --mjb-sidebar-accent: #34473c;
+  --mjb-sidebar-border: #3b443d;
+  --mjb-focus-ring: rgb(163 202 179 / 0.3);
+  --mjb-success: #34d399;
+  --mjb-warning: #fbbf24;
+  --mjb-danger: #f87171;
+  --mjb-hover-overlay: rgb(163 202 179 / 0.06);
+  --mjb-pressed-overlay: rgb(163 202 179 / 0.1);
+
+  --mjb-score-excellent: #34d399;
+  --mjb-score-good: #a3cab3;
+  --mjb-score-warning: #fbbf24;
+  --mjb-score-poor: #f87171;
+  --mjb-chart-1: #95b9a5;
+  --mjb-chart-2: #b0ab94;
+  --mjb-chart-3: #5e665f;
+  --mjb-chart-4: #aeb7af;
+  --mjb-chart-5: #f87171;
+}
+
+/* F41：受约束的品牌强调色。预设值经 WCAG AA 对比度验证（见 tokens.test.ts）。 */
+:root[data-accent="moss"] {
+  /* chart-2 的深一档同族色；白字对比度 5.42，浅底文字对比度 5.1。 */
+  --mjb-primary: #46735f;
+  --mjb-primary-foreground: #ffffff;
+  --mjb-focus-ring: color-mix(in srgb, #46735f 30%, transparent);
+}
+
+:root[data-theme="dark"][data-accent="moss"] {
+  /* chart-1 深色值；深底文字对比度 7.99，深色前景对比度 7.15。 */
+  --mjb-primary: var(--mjb-chart-1);
+  --mjb-primary-foreground: var(--mjb-background);
+}
+
+:root[data-accent="stone"] {
+  --mjb-primary: var(--mjb-chart-3);
+  --mjb-primary-foreground: var(--mjb-card);
+  --mjb-focus-ring: color-mix(in srgb, var(--mjb-chart-3) 30%, transparent);
+}
+
+:root[data-theme="dark"][data-accent="stone"] {
+  --mjb-primary: var(--mjb-chart-4);
+  --mjb-primary-foreground: var(--mjb-background);
+}
+
+:root[data-accent="amber"] {
+  /* warning 作为浅色主色对比度不足；使用同族深琥珀，白字 5.02、浅底文字 4.69。 */
+  --mjb-primary: #b45309;
+  --mjb-primary-foreground: #ffffff;
+  --mjb-focus-ring: color-mix(in srgb, #b45309 30%, transparent);
+}
+
+:root[data-theme="dark"][data-accent="amber"] {
+  --mjb-primary: var(--mjb-warning);
+  --mjb-primary-foreground: var(--mjb-background);
+}
+
+/* macOS：Overlay + 红绿灯安全区。与 Windows 原生标题栏坐标完全分离。 */
+:root[data-platform="macos"] {
+  --mjb-chrome-leading-inset: 84px;
+  --mjb-chrome-controls-inset: 20px;
+  --mjb-chrome-sidebar-collapsed: 130px;
+}

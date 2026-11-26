@@ -46,6 +46,7 @@ function makeFakeTransport(scenario: Scenario) {
       }
       throw new Error("unreachable");
     },
+    async listModels() { return []; },
     async *createStream() {
       throw new Error("not used");
     },
@@ -152,4 +153,78 @@ describe("callWithJsonPipeline", () => {
     await expect(callWithJsonPipeline({ transport, request: { ...BASE, signal: controller.signal }, schema: SCHEMA }))
       .rejects.toMatchObject({ code: "AI_ABORTED" });
   });
+});
+
+describe("JSON pipeline usage accounting", () => {
+  const first = { promptTokens: 10, completionTokens: 5, totalTokens: 21 };
+  const second = { promptTokens: 20, completionTokens: 8, totalTokens: 28 };
+  const third = { promptTokens: 30, completionTokens: 11, totalTokens: 42 };
+  const cases = [
+    { name: "single round", rounds: [first], status: "complete", usage: first },
+    { name: "one repair", rounds: [first, second], status: "complete", usage: { promptTokens: 30, completionTokens: 13, totalTokens: 49 } },
+    { name: "two repairs", rounds: [first, second, third], status: "complete", usage: { promptTokens: 60, completionTokens: 24, totalTokens: 91 } },
+    { name: "missing middle usage", rounds: [first, null, third], status: "partial", usage: { promptTokens: 40, completionTokens: 16, totalTokens: 63 } },
+    { name: "missing final usage", rounds: [first, null], status: "partial", usage: first },
+    { name: "no usage", rounds: [null, null], status: "unavailable", usage: null },
+    { name: "reported zero", rounds: [{ promptTokens: 0, completionTokens: 0, totalTokens: 0 }], status: "complete", usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } },
+  ];
+
+  test.each(cases)("$name", async ({ rounds, status, usage }) => {
+    let requests = 0;
+    const transport: ChatTransport = {
+      ...makeFakeTransport("valid").transport,
+      async createChatCompletion() {
+        const sample = rounds[requests++];
+        return {
+          content: requests === rounds.length ? '{"score":8,"comment":"valid"}' : "invalid",
+          usage: sample,
+          finishReason: "stop",
+        };
+      },
+    };
+    const result = await callWithJsonPipeline({ transport, request: BASE, schema: SCHEMA });
+    expect(requests).toBe(rounds.length);
+    expect(result).toMatchObject({ usage, usageStatus: status, requestCount: rounds.length });
+  });
+});
+
+test.each(["AI_TIMEOUT", "AI_ABORTED", "AI_PROVIDER_ERROR"] as const)(
+  "preserves usage when a repair request throws %s",
+  async (code) => {
+    const { AIError } = await import("./errors");
+    const usage = { promptTokens: 5, completionTokens: 2, totalTokens: 9 };
+    const failure = new AIError(code, "synthetic model failure");
+    let calls = 0;
+    const transport: ChatTransport = {
+      ...makeFakeTransport("valid").transport,
+      async createChatCompletion() {
+        if (++calls === 2) throw failure;
+        return { content: "invalid", usage, finishReason: "stop" };
+      },
+    };
+    let reported;
+    await expect(callWithJsonPipeline({ transport, request: BASE, schema: SCHEMA, onUsage: (value) => { reported = value; } }))
+      .rejects.toBe(failure);
+    expect(reported).toEqual({ usage, usageStatus: "partial", requestCount: 2 });
+  },
+);
+
+test("a cancelled repair preserves the first response without counting an undispatched request", async () => {
+  const controller = new AbortController();
+  const usage = { promptTokens: 5, completionTokens: 2, totalTokens: 9 };
+  let calls = 0;
+  const transport: ChatTransport = {
+    ...makeFakeTransport("valid").transport,
+    async createChatCompletion() {
+      calls++;
+      controller.abort();
+      return { content: "invalid", usage, finishReason: "stop" };
+    },
+  };
+  let reported;
+  await expect(callWithJsonPipeline({
+    transport, request: { ...BASE, signal: controller.signal }, schema: SCHEMA, onUsage: (value) => { reported = value; },
+  })).rejects.toMatchObject({ code: "AI_ABORTED" });
+  expect(calls).toBe(1);
+  expect(reported).toEqual({ usage, usageStatus: "complete", requestCount: 1 });
 });

@@ -89,7 +89,7 @@ beforeEach(async () => {
         category: "ai",
         value: JSON.stringify([
           { id: "saved-local", type: "openai-compatible", networkScope: "local", baseURL: `http://127.0.0.1:${storedPort}/v1`, model: "saved-model" },
-          { id: "saved-cloud", type: "openai-compatible", networkScope: "cloud", baseURL: `http://127.0.0.1:${attackerPort}/v1`, model: "cloud-model" },
+          { id: "saved-cloud", type: "openai-compatible", networkScope: "cloud", baseURL: `https://127.0.0.1:${attackerPort}/v1`, model: "cloud-model" },
         ]),
       },
       { key: "secrets.ai.saved-local", category: "secrets", value: encryptSecret("stored-key") },

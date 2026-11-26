@@ -342,3 +342,29 @@ export function localNetworkBaseURL(raw: string): string | null {
 export function isLocalNetworkURL(raw: string): boolean {
   return localNetworkBaseURL(raw) !== null;
 }
+
+/** 保存配置和实际发起请求共用此校验，凭证仅在校验通过后交给 transport。 */
+export function providerEndpoint(type: ProviderType, scope: NetworkScope, baseURL: string): string {
+  const preset = getProviderPreset(type);
+  if (preset.group === "local" && scope !== "local") {
+    throw new Error("本地模型服务的网络范围只能是本地。");
+  }
+  if (preset.group === "cloud" && scope !== "cloud") {
+    throw new Error("云端模型服务的网络范围只能是云端，且必须使用 HTTPS。");
+  }
+  const base = validateBaseURL(baseURL.trim());
+  if (!base.ok) {
+    if (base.error === "credentials_in_url") throw new Error("请将 Base URL 中的凭证移到单独的 API Key 字段。");
+    if (base.error === "fragment_in_url") throw new Error("Base URL 不能包含 # 片段。");
+    throw new Error("无效的 Base URL，只允许 http/https 地址。");
+  }
+  if (scope === "local") {
+    const local = localNetworkBaseURL(base.normalized);
+    if (!local) throw new Error("本地范围只允许本机或私有网络的 IP 地址，也可以使用 localhost。");
+    return local;
+  }
+  if (scope !== "cloud" || new URL(base.normalized).protocol !== "https:") {
+    throw new Error("云端模型服务必须使用 HTTPS，请在设置中更新 Base URL。");
+  }
+  return base.normalized;
+}

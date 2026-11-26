@@ -24,9 +24,12 @@ afterAll(async () => {
 describe("migration state", () => {
   test("lists the ordered migration names, not just a count", async () => {
     const names = await listAppliedMigrations();
-    expect(names.length).toBe(24);
+    expect(names.length).toBe(25);
     expect(names[0]).toBe("20260514191933_rc3_final");
-    expect(names[names.length - 1]).toBe("20261106090000_add_read_query_indexes");
+    expect(names.slice(-2)).toEqual([
+      "20261106090000_add_read_query_indexes",
+      "20261115090000_add_ai_usage_accounting",
+    ]);
   });
 
   test("hash is stable for the same list and differs when the set changes", () => {

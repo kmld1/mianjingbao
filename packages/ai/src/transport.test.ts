@@ -271,19 +271,50 @@ describe("transport over real http (fake server)", () => {
   });
 
   test("provider-specific adapter params reach only that provider over the wire", async () => {
-    scenario = { kind: "ok", content: "x" };
-    const deepseek = createChatTransport({
-      ...DEEPSEEK_PRESET,
-      baseURL: `http://127.0.0.1:${port}/v1`,
-    });
-    await deepseek.createChatCompletion(BASE);
-    expect((lastRequestBody as Record<string, unknown>).thinking).toEqual({ type: "disabled" });
+    // 云端预设必须为 HTTPS（CLOSE-002 安全契约）；用 HTTPS Mock Fetch 捕获实际请求，
+    // 既不发起网络调用，也不关闭或绕过 HTTPS 校验。
+    const cloudRequests: Array<{ url: string; init: RequestInit; body: Record<string, unknown> }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
+      cloudRequests.push({
+        url: String(input),
+        init: init ?? {},
+        body: JSON.parse(String(init?.body ?? "{}")),
+      });
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, message: { role: "assistant", content: "x" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+    try {
+      const deepseek = createChatTransport({
+        ...DEEPSEEK_PRESET,
+        baseURL: "https://deepseek.invalid/v1",
+      });
+      expect(deepseek.provider.type).toBe("deepseek");
+      const response = await deepseek.createChatCompletion(BASE);
+      expect(response.content).toBe("x");
+      expect(response.usage).toEqual({ promptTokens: 5, completionTokens: 1, totalTokens: 6 });
+      expect(cloudRequests).toHaveLength(1);
+      expect(cloudRequests[0].url).toBe("https://deepseek.invalid/v1/chat/completions");
+      expect(cloudRequests[0].init.method).toBe("POST");
+      expect(cloudRequests[0].init.redirect).toBe("error");
+      expect(cloudRequests[0].body.model).toBe("test-model");
+      expect(cloudRequests[0].body.messages).toEqual(BASE.messages);
+      expect(cloudRequests[0].body.thinking).toEqual({ type: "disabled" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
 
+    // 本地预设仍走真实 HTTP 本地服务，且不携带云端专属参数。
+    scenario = { kind: "ok", content: "x" };
     const ollama = createChatTransport({
       ...OLLAMA_PRESET,
       baseURL: `http://127.0.0.1:${port}/v1`,
     });
-    await ollama.createChatCompletion(BASE);
+    expect(ollama.provider.type).toBe("ollama");
+    const ollamaResponse = await ollama.createChatCompletion(BASE);
+    expect(ollamaResponse.content).toBe("x");
+    expect(lastRequestURL).toBe("/v1/chat/completions");
     expect((lastRequestBody as Record<string, unknown>).thinking).toBeUndefined();
   });
 

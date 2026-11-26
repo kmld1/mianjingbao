@@ -68,7 +68,7 @@ const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
 export function withRateLimit(
   maxRequests = 100,
   windowMs = 60000
-): MiddlewareWrapper {
+) {
   return (handler: ApiHandler) => async (request: Request) => {
     const ip =
       request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||

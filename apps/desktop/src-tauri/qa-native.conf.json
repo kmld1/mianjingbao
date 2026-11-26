@@ -1,0 +1,23 @@
+{
+  "identifier": "com.mianjingbao.critical024.qa",
+  "bundle": { "active": false },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "面经宝",
+        "width": 1280,
+        "height": 860,
+        "minWidth": 960,
+        "minHeight": 640,
+        "center": true,
+        "resizable": true,
+        "decorations": true,
+        "transparent": false,
+        "backgroundColor": "#f8f7f4",
+        "dragDropEnabled": false,
+        "additionalBrowserArgs": "--remote-debugging-address=127.0.0.1 --remote-debugging-port=0"
+      }
+    ]
+  }
+}

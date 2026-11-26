@@ -2,18 +2,11 @@
 
 面向 Windows 和 macOS 的本地 AI 面试训练工具。简历与 JD → 岗位匹配 → 模拟面试 → 证据复盘 → 专项练习与换题复测。数据默认保存在你选择的本地资料库，不需要账号、云数据库或 Docker。
 
-当前目标版本 `v0.1.0`。产品范围见 [路线图](docs/ROADMAP.md)，界面与交互约定见 [DESIGN.md](DESIGN.md)。
+当前候选版本为 `v1.0.0`。产品范围见 [路线图](docs/ROADMAP.md)，界面与交互约定见 [DESIGN.md](DESIGN.md)。
 
 ## 下载与安装
 
-正式发布后，从发布页下载对应安装包：
-
-- Windows x64：`面经宝-0.1.0-x64.exe`
-- macOS Apple Silicon：暂未提供下载。构建配置和 CI 入口已就绪，但尚未在 macOS 实机完成 DMG 安装、Gatekeeper、签名或公证验证。
-
-当前 Windows 开发候选**未签名**：
-
-- Windows 可能弹出 SmartScreen；确认文件来源后选择「更多信息 → 仍要运行」。
+v1.0.0 的安装包将在 Windows x64 和 macOS Apple Silicon 安装验收、签名与分发决策完成后通过 GitHub Releases 提供。安装前按对应发布说明核对 SHA-256、平台及签名状态。
 
 安装不需要 Node、npm、Docker 或 `.env`。macOS 安装包必须在 macOS 主机上构建和实装验证；Windows 无法交叉生成可验收的 DMG。
 
@@ -21,9 +14,11 @@
 
 ### 1. 打开应用并选择资料库
 
-首次启动会让你选择资料库位置：可以使用默认位置，也可以选择其他磁盘上的空文件夹。资料库保存 SQLite 数据库、Markdown 复盘、备份和模型密钥。之后可在侧栏「本地资料库」迁移、备份、恢复或归档重置。
+首次启动会打开默认资料库。资料库保存 SQLite 数据库、Markdown 复盘和备份，模型密钥由操作系统凭据存储保存。通过侧栏「本地资料库」可以打开已有资料库、迁移到其他位置、备份、恢复或归档重置。
 
 ### 2. 连接模型
+
+想先了解训练流程，可以在未连接模型时从工作台打开「查看离线训练样例」。内置样例用虚构作答展示如何找证据、确定练习目标和换题复测，不写入资料库。
 
 工作台在模型未配置时会显示「连接模型」入口，直接进入设置中的模型连接。支持三类入口：
 
@@ -47,12 +42,12 @@
 
 资料库位置与内容：
 
-- `database/mianjingbao.db`：SQLite 数据库。
+- `mianjingbao-v3.db`：Tauri 版 SQLite 数据库。旧版数据库使用 `database/mianjingbao.db`。
 - `reports/`：可阅读、可编辑的 Markdown 复盘。
 - `backups/`：手动备份、升级前和恢复前备份。
-- `secrets.key`：解密数据库中加密模型密钥所需的材料。
+- 模型凭据使用操作系统凭据存储。旧版资料库可能保留 `secrets.key`。
 
-**普通备份**包含数据库和 Markdown 正文。数据库里保存的是被加密后的模型密钥，解密材料在 `secrets.key`；备份文件本身**不包含** `secrets.key`。在同一台机器上用原密钥恢复即可继续使用；换机恢复时需要一并复制原资料库的 `secrets.key`，否则恢复后应重新填写模型密钥。
+**备份与恢复**通过资料库页或安装包内附的 `mjb-cli` 执行。跨设备恢复前请检查备份的凭据状态。未携带可恢复凭据时，需要在目标设备重新配置模型连接。
 
 **迁移资料库**（资料库页「迁移到新文件夹」）会复制整个资料库并逐文件校验，包含 `secrets.key`；原目录保留。迁移完成后应用重启，成功启动后才切换到新位置。
 
@@ -78,11 +73,33 @@ Windows 卸载默认不删除资料库；重装后可继续使用原数据。升
 - 可复现的最短步骤。
 - 脱敏后的错误提示或截图；不要附真实简历、JD、回答、数据库、备份或密钥。
 
-公开仓库建立后请通过 Issue 提交；在此之前可发邮件到 `mianjingbao@gmail.com`。安全问题不要发公开 Issue，请直接发邮件并在标题注明「安全问题」，我们会私下处理。
+常规反馈请通过 [GitHub Issues](https://github.com/kmld1/mianjingbao/issues) 提交。安全问题请发邮件到 `mianjingbao@gmail.com`，标题注明「安全问题」。
 
-## 从源码构建
+## 从源码构建 v1.0.0
 
-要求：Node.js `^20.19 || ^22.12 || >=24`，npm。
+需要 Node.js `^20.19 || ^22.12 || >=24`、npm、Rust 和对应平台的 Tauri 构建工具链。在 Windows x64 和 Apple Silicon Mac 上分别生成原生安装包。
+
+```sh
+npm ci
+npm run typecheck:ui --workspace=@mianjingbao/desktop
+npm run test:ui --workspace=@mianjingbao/desktop
+cargo fmt --check --manifest-path apps/desktop/src-tauri/Cargo.toml
+cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+```
+
+```powershell
+# Windows x64，生成 NSIS 安装包
+npm run build:tauri --workspace=@mianjingbao/desktop -- --bundles nsis --ci -- --locked
+```
+
+```sh
+# Apple Silicon，生成 APP 和 DMG
+npm run build:tauri --workspace=@mianjingbao/desktop -- --bundles app,dmg --ci -- --locked
+```
+
+安装包位于 `apps/desktop/src-tauri/target/release/bundle/`。迁移与崩溃恢复回归需要验收包内的合成夹具。GitHub Actions 提供手动构建入口。
+
+### 维护旧版 Electron 和 Next.js
 
 ```sh
 npm ci
@@ -118,10 +135,13 @@ npm run verify:mac   # typecheck + lint + test + Prisma validate + macOS 打包
 
 ## 目录结构
 
-- `apps/web`：Next.js 16 桌面界面、业务 API、SQLite 与 AI Runtime。
-- `apps/desktop`：Electron 主进程、预加载脚本与 Windows/macOS 打包配置。
+- `apps/web`：旧版 Next.js 界面、业务 API、SQLite 与 AI Runtime。
+- `apps/desktop`：桌面工作区，保留旧版 Electron 主进程和打包配置。
+- `apps/desktop/src`：v1.0.0 React 界面与工作区交互。
+- `apps/desktop/src-tauri`：v1.0.0 Tauri IPC、Rust 服务、SQLite 迁移和平台打包。
 - `packages/ai`：Provider 注册表、transport、JSON 校验与提示词。
 - `packages/types`：共享类型。
+- `packages/contracts`：MJB-NEXT 前后端 IPC 契约（`mjb-next/1`）。
 - `docs/ROADMAP.md`、`docs/samples/`：产品范围与虚构样例。
 - `scripts/source-snapshot.mjs`：生成经过审计的公开源码候选，排除数据、密钥、日志和内部交接文档。
 

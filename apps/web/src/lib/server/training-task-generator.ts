@@ -3,6 +3,7 @@
  * 负责：各来源（analysis/mock_interview/sprint/interview_outcome/failure_debrief/
  * role_task/next_round_advice/follow_up）的训练任务生成与落库。
  */
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "../prisma";
 import { isDuplicateToday } from "./training-task-dedup";
 import {
@@ -33,25 +34,24 @@ interface TaskCreateData {
   preScore: number;
 }
 
-async function createTrainingTasks(tasksToCreate: TaskCreateData[]) {
-  const created = [];
-  for (const task of tasksToCreate) {
-    created.push(await prisma.trainingPlan.create({ data: task }));
+async function createTrainingTasks(tasks: TaskCreateData[], client?: Prisma.TransactionClient): Promise<number> {
+  if (!tasks.length) return 0;
+  if (!client) return prisma.$transaction((tx) => createTrainingTasks(tasks, tx));
+
+  let firstTaskId: string | undefined;
+  for (const task of tasks) {
+    const created = await client.trainingPlan.create({ data: task, select: { id: true } });
+    firstTaskId ??= created.id;
   }
 
-  const caseId = tasksToCreate.find((task) => task.caseId)?.caseId;
-  if (caseId && created.length > 0) {
-    await prisma.preparationCase.update({
-      where: { id: caseId },
-      data: {
-        currentTaskId: created[0].id,
-        currentStage: "training",
-        status: "active",
-      },
-    }).catch(() => {});
+  const caseId = tasks[0].caseId;
+  if (caseId && firstTaskId) {
+    await client.preparationCase.update({
+      where: { id: caseId, userId: tasks[0].userId },
+      data: { currentTaskId: firstTaskId, currentStage: "training", status: "active" },
+    });
   }
-
-  return created;
+  return tasks.length;
 }
 
 export async function generateTrainingTasksFromAnalysis(
@@ -63,98 +63,93 @@ export async function generateTrainingTasksFromAnalysis(
     drillPlan: Array<{ type: string; title: string; targetWeakness: string; prompt: string; evaluationCriteria: string }>;
     dimensionScores?: Record<string, number>;
     caseId?: string;
+  },
+  db?: Prisma.TransactionClient,
+): Promise<number> {
+  if (!db) return prisma.$transaction((tx) => generateTrainingTasksFromAnalysis(userId, analysisId, analysisData, tx));
+  const { weakDimensions, topLossReasons, drillPlan, dimensionScores, caseId } = analysisData;
+  const tasksToCreate: TaskCreateData[] = [];
+
+  for (const dim of weakDimensions.slice(0, 3)) {
+    if (await isDuplicateToday(userId, "analysis", dim, caseId, undefined, db)) continue;
+
+    const drill = drillPlan.find((d) => d.targetWeakness === dim);
+    const taskType = mapWeaknessToTaskType(dim);
+    const difficulty = mapWeaknessToDifficulty(dimensionScores?.[dim]);
+    const priority = mapWeaknessToPriority(dimensionScores?.[dim]);
+
+    tasksToCreate.push({
+      title: drill?.title ?? `${dim} 强化训练`,
+      type: taskType,
+      targetWeakness: dim,
+      sourceType: "analysis",
+      sourceId: analysisId,
+      weaknessDimension: dim,
+      taskType,
+      difficulty,
+      priority,
+      description: drill?.prompt ?? `针对 ${dim} 维度进行专项训练`,
+      analysisId,
+      caseId,
+      userId,
+      status: "pending",
+      preScore: dimensionScores?.[dim] ?? 0,
+    });
   }
-) {
-  try {
-    const { weakDimensions, topLossReasons, drillPlan, dimensionScores, caseId } = analysisData;
-    const tasksToCreate: TaskCreateData[] = [];
 
-    for (const dim of weakDimensions.slice(0, 3)) {
-      if (await isDuplicateToday(userId, "analysis", dim, caseId)) continue;
-
-      const drill = drillPlan.find((d) => d.targetWeakness === dim);
-      const taskType = mapWeaknessToTaskType(dim);
-      const difficulty = mapWeaknessToDifficulty(dimensionScores?.[dim]);
-      const priority = mapWeaknessToPriority(dimensionScores?.[dim]);
-
+  if (topLossReasons.length > 0) {
+    if (!(await isDuplicateToday(userId, "analysis", "top_loss_reasons", caseId, undefined, db))) {
+      const lossTaskType = classifyLossReasonToTaskType(topLossReasons.join(" "));
       tasksToCreate.push({
-        title: drill?.title ?? `${dim} 强化训练`,
-        type: taskType,
-        targetWeakness: dim,
+        title: lossTaskType === "technical_explain" ? "技术原理强化训练" : "失分点修复训练",
+        type: lossTaskType,
+        targetWeakness: "top_loss_reasons",
         sourceType: "analysis",
         sourceId: analysisId,
-        weaknessDimension: dim,
-        taskType,
-        difficulty,
-        priority,
-        description: drill?.prompt ?? `针对 ${dim} 维度进行专项训练`,
-        analysisId,
-        caseId,
-        userId,
-        status: "pending",
-        preScore: dimensionScores?.[dim] ?? 0,
-      });
-    }
-
-    if (topLossReasons.length > 0) {
-      if (!(await isDuplicateToday(userId, "analysis", "top_loss_reasons", caseId))) {
-        const lossTaskType = classifyLossReasonToTaskType(topLossReasons.join(" "));
-        tasksToCreate.push({
-          title: lossTaskType === "technical_explain" ? "技术原理强化训练" : "失分点修复训练",
-          type: lossTaskType,
-          targetWeakness: "top_loss_reasons",
-          sourceType: "analysis",
-          sourceId: analysisId,
-          weaknessDimension: "top_loss_reasons",
-          taskType: lossTaskType,
-          difficulty: "medium",
-          priority: "high",
-          description: `修复高频失分点：${topLossReasons.slice(0, 3).join("、")}`,
-          analysisId,
-          caseId,
-          userId,
-          status: "pending",
-          preScore: 0,
-        });
-      }
-    }
-
-    const existingTaskTypes = new Set(tasksToCreate.map((t) => t.taskType));
-    for (const drill of drillPlan) {
-      if (tasksToCreate.length >= 3) break;
-      const drillTaskType = classifyDrillToTaskType(drill);
-      if (drillTaskType !== "technical_explain") continue;
-      if (existingTaskTypes.has("technical_explain")) continue;
-      const weaknessKey = `drill_${drill.type}_${drill.targetWeakness}`.slice(0, 40);
-      if (await isDuplicateToday(userId, "analysis", weaknessKey, caseId)) continue;
-
-      tasksToCreate.push({
-        title: drill.title.length > 50 ? drill.title.slice(0, 50) + "…" : drill.title,
-        type: drillTaskType,
-        targetWeakness: drill.targetWeakness,
-        sourceType: "analysis",
-        sourceId: analysisId,
-        weaknessDimension: weaknessKey,
-        taskType: drillTaskType,
+        weaknessDimension: "top_loss_reasons",
+        taskType: lossTaskType,
         difficulty: "medium",
         priority: "high",
-        description: drill.prompt ?? drill.evaluationCriteria ?? `技术解释训练：${drill.title}`,
+        description: `修复高频失分点：${topLossReasons.slice(0, 3).join("、")}`,
         analysisId,
         caseId,
         userId,
         status: "pending",
         preScore: 0,
       });
-      existingTaskTypes.add(drillTaskType);
     }
-
-    await createTrainingTasks(tasksToCreate);
-
-    return tasksToCreate.length;
-  } catch (err) {
-    console.error("[generateTrainingTasksFromAnalysis] failed", err instanceof Error ? err.message : String(err));
-    return 0;
   }
+
+  const existingTaskTypes = new Set(tasksToCreate.map((t) => t.taskType));
+  for (const drill of drillPlan) {
+    if (tasksToCreate.length >= 3) break;
+    const drillTaskType = classifyDrillToTaskType(drill);
+    if (drillTaskType !== "technical_explain") continue;
+    if (existingTaskTypes.has("technical_explain")) continue;
+    const weaknessKey = `drill_${drill.type}_${drill.targetWeakness}`.slice(0, 40);
+    if (await isDuplicateToday(userId, "analysis", weaknessKey, caseId, undefined, db)) continue;
+
+    tasksToCreate.push({
+      title: drill.title.length > 50 ? drill.title.slice(0, 50) + "…" : drill.title,
+      type: drillTaskType,
+      targetWeakness: drill.targetWeakness,
+      sourceType: "analysis",
+      sourceId: analysisId,
+      weaknessDimension: weaknessKey,
+      taskType: drillTaskType,
+      difficulty: "medium",
+      priority: "high",
+      description: drill.prompt ?? drill.evaluationCriteria ?? `技术解释训练：${drill.title}`,
+      analysisId,
+      caseId,
+      userId,
+      status: "pending",
+      preScore: 0,
+    });
+    existingTaskTypes.add(drillTaskType);
+  }
+
+  return createTrainingTasks(tasksToCreate, db);
 }
 
 export async function generateTrainingTasksFromMockInterview(
@@ -301,9 +296,7 @@ export async function generateTrainingTasksFromSprint(
       });
     }
 
-    for (const task of tasksToCreate) {
-      await prisma.trainingPlan.create({ data: task });
-    }
+    if (tasksToCreate.length) await prisma.trainingPlan.createMany({ data: tasksToCreate });
 
     console.info("[generateTrainingTasksFromSprint] source:", source, "count:", tasksToCreate.length, "company:", company);
   } catch (err) {
@@ -384,9 +377,7 @@ export async function generateTrainingTasksFromOutcome(
       });
     }
 
-    for (const task of tasksToCreate) {
-      await prisma.trainingPlan.create({ data: task });
-    }
+    if (tasksToCreate.length) await prisma.trainingPlan.createMany({ data: tasksToCreate });
 
     console.info("[generateTrainingTasksFromOutcome] source:", source, "count:", tasksToCreate.length, "outcome:", outcome);
   } catch (err) {
@@ -478,9 +469,7 @@ export async function generateTrainingTasksFromRejectionDebrief(
       }
     }
 
-    for (const task of tasksToCreate.slice(0, 3)) {
-      await prisma.trainingPlan.create({ data: task });
-    }
+    if (tasksToCreate.length) await prisma.trainingPlan.createMany({ data: tasksToCreate.slice(0, 3) });
 
     console.info("[generateTrainingTasksFromRejectionDebrief] source:", source, "count:", tasksToCreate.length);
   } catch (err) {
@@ -577,9 +566,7 @@ export async function generateTrainingTasksFromRoleTask(
       });
     }
 
-    for (const task of tasksToCreate) {
-      await prisma.trainingPlan.create({ data: task });
-    }
+    if (tasksToCreate.length) await prisma.trainingPlan.createMany({ data: tasksToCreate });
 
     console.info("[generateTrainingTasksFromRoleTask] source:", source, "count:", tasksToCreate.length, "roleKey:", roleKey);
   } catch (err) {

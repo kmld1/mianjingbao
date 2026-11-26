@@ -53,3 +53,11 @@ Markdown 总结按稳定来源 ID 生成，可以重命名、编辑、导出、�
 - 左侧会话入口和独立任务区参考 [Claude Code 桌面应用](https://code.claude.com/docs/en/desktop)。
 - 窄窗收起侧栏和有文字的主要去向参考 [Apple 侧栏指南](https://developer.apple.com/design/human-interface-guidelines/sidebars)。
 - 跟随系统的处理参考 [Electron 深色模式指南](https://www.electronjs.org/docs/latest/tutorial/dark-mode)。
+
+## MJB-NEXT Unified App Chrome（2026-11-17 追加）
+
+MJB-NEXT 的桌面顶栏以 [MJB_UNIFIED_APP_CHROME_SPEC.md](docs/design/MJB_UNIFIED_APP_CHROME_SPEC.md) 为准：Windows v1 保留原生标题栏与系统按钮，下方放 40px 连续工作区栏；macOS 使用 Overlay + 红绿灯安全区。工作区栏整合侧栏控制、标签、新建、搜索/固定入口；页面内容区不再出现第二条全宽网页 Header。标签是岗位、简历、JD、分析、面试、训练、报告等工作对象，不是一级导航；一级导航仍是侧栏 6 项 + 工具区。
+
+本追加不改变既有品牌 token：暖白 `#f8f7f4`、侧栏 `#efeee9`、正文 `#252b27`、墨绿 `#315f4c`、分隔 `#dcded5`、深色 `#191c1a` / `#202420` / `#e8eae4` / `#a3cab3` / `#3b443d`；系统字体、24px 页标题、216/64px 侧栏和文档式工作区继续有效。上方 Electron 标题栏/深色模式实现只作为旧版历史记录；MJB-NEXT 的 Windows 原生标题栏/工作区栏、macOS 红绿灯安全区、标签模型必须按新规范重新实现并双平台实机验收。
+
+所有 UI 任务仍必须实际调用 `frontend-design` Skill；参考截图缺失时视觉状态只能为 `VISUAL_REVIEW_PENDING`，不得写成 `PASS`。逐页迁移与验收见 [MJB_PAGE_MIGRATION_MATRIX.md](docs/design/MJB_PAGE_MIGRATION_MATRIX.md)。

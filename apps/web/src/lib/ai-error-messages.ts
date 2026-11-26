@@ -13,6 +13,8 @@ const CANONICAL_TO_KEY: Record<string, string> = {
   AI_MODEL_NOT_FOUND: "modelNotFound",
   AI_TIMEOUT: "timeout",
   AI_OUTPUT_INVALID: "parseFailed",
+  AI_OUTPUT_TRUNCATED: "streamReadError",
+  AI_OUTPUT_INCOMPLETE: "streamReadError",
   AI_RATE_LIMIT: "rateLimited",
   AI_PROVIDER_ERROR: "serviceError",
   AI_ABORTED: "aborted",

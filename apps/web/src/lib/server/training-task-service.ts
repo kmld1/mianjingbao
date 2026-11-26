@@ -232,7 +232,13 @@ export async function saveTrainingAttemptScore(
   },
 ) {
   const result = await prisma.$transaction(async (tx) => {
-    const scoreFields = { postScore: data.score, feedback: data.feedback, nextAction: data.nextAction };
+    const scoreFields = {
+      postScore: data.score,
+      feedback: data.feedback,
+      nextAction: data.nextAction,
+      ...(data.provenance?.rubricKey ? { rubricKey: data.provenance.rubricKey } : {}),
+      ...(data.provenance?.rubricVersion ? { rubricVersion: data.provenance.rubricVersion } : {}),
+    };
     const completed = await tx.trainingPlan.updateMany({
       where: { id: taskId, userId, status: { in: ["pending", "doing"] } },
       data: { ...scoreFields, status: "completed", completedAt: new Date() },

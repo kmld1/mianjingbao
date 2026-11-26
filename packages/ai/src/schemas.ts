@@ -176,69 +176,71 @@ export const AnalysisResultSchemaLoose = z.object({
   shareCardCopy: z.string().min(1).default("我的面试人格是【逻辑型】，综合评分50分，通过概率50%。来面经宝测测你的面试人格！").optional(),
 });
 
-// 教练级反馈 5 要素（可选：模型未输出时默认空串，旧输出兼容）
+const TrainingDimensionScoreSchema = z.number().min(0).max(100).multipleOf(0.01);
+
+// 正式训练评分的必填证据和反馈。
 const CoachFeedbackFields = {
-  coachProblems: z.string().default(""),
-  coachWhy: z.string().default(""),
-  coachHowToFix: z.string().default(""),
-  coachStructure: z.string().default(""),
-  coachNext: z.string().default(""),
+  coachProblems: z.string().trim().min(1),
+  coachWhy: z.string().trim().min(1),
+  coachHowToFix: z.string().trim().min(1),
+  coachStructure: z.string().trim().min(1),
+  coachNext: z.string().trim().min(1),
 };
 
 export const TechnicalExplainScoreSchema = z.object({
-  score: z.number().min(0).max(100),
-  feedback: z.string().min(1),
-  evidence: z.string().min(1).max(200),
-  nextAction: z.string().min(1),
-  rubricBreakdown: z.object({
-    accuracy: z.number().min(0).max(100),
-    structure: z.number().min(0).max(100),
-    depth: z.number().min(0).max(100),
-    clarity: z.number().min(0).max(100),
+  score: TrainingDimensionScoreSchema.optional(),
+  feedback: z.string().trim().min(1),
+  evidence: z.string().trim().min(1).max(200),
+  nextAction: z.string().trim().min(1),
+  rubricBreakdown: z.strictObject({
+    accuracy: TrainingDimensionScoreSchema,
+    structure: TrainingDimensionScoreSchema,
+    depth: TrainingDimensionScoreSchema,
+    clarity: TrainingDimensionScoreSchema,
   }),
   ...CoachFeedbackFields,
 });
 
 export const ProjectDeepDiveScoreSchema = z.object({
-  score: z.number().min(0).max(100),
-  feedback: z.string().min(1),
-  evidence: z.string().min(1).max(200),
-  nextAction: z.string().min(1),
-  rubricBreakdown: z.object({
-    projectContext: z.number().min(0).max(100),
-    responsibility: z.number().min(0).max(100),
-    technicalDepth: z.number().min(0).max(100),
-    problemSolving: z.number().min(0).max(100),
-    resultMetrics: z.number().min(0).max(100),
+  score: TrainingDimensionScoreSchema.optional(),
+  feedback: z.string().trim().min(1),
+  evidence: z.string().trim().min(1).max(200),
+  nextAction: z.string().trim().min(1),
+  rubricBreakdown: z.strictObject({
+    projectContext: TrainingDimensionScoreSchema,
+    responsibility: TrainingDimensionScoreSchema,
+    technicalDepth: TrainingDimensionScoreSchema,
+    problemSolving: TrainingDimensionScoreSchema,
+    resultMetrics: TrainingDimensionScoreSchema,
   }),
   ...CoachFeedbackFields,
 });
 
 export const StarRewriteScoreSchema = z.object({
-  score: z.number().min(0).max(100),
-  feedback: z.string().min(1),
-  evidence: z.string().min(1).max(200),
-  nextAction: z.string().min(1),
-  rubricBreakdown: z.object({
-    situation: z.number().min(0).max(100),
-    task: z.number().min(0).max(100),
-    action: z.number().min(0).max(100),
-    result: z.number().min(0).max(100),
-    relevance: z.number().min(0).max(100),
+  score: TrainingDimensionScoreSchema.optional(),
+  feedback: z.string().trim().min(1),
+  evidence: z.string().trim().min(1).max(200),
+  nextAction: z.string().trim().min(1),
+  rubricBreakdown: z.strictObject({
+    situation: TrainingDimensionScoreSchema,
+    task: TrainingDimensionScoreSchema,
+    action: TrainingDimensionScoreSchema,
+    result: TrainingDimensionScoreSchema,
+    relevance: TrainingDimensionScoreSchema,
   }),
   ...CoachFeedbackFields,
 });
 
 export const GenericTrainingScoreSchema = z.object({
-  score: z.number().min(0).max(100),
-  feedback: z.string().min(1),
-  evidence: z.string().min(1).max(200),
-  nextAction: z.string().min(1),
-  rubricBreakdown: z.object({
-    relevance: z.number().min(0).max(100),
-    structure: z.number().min(0).max(100),
-    specificity: z.number().min(0).max(100),
-    resilience: z.number().min(0).max(100),
+  score: TrainingDimensionScoreSchema.optional(),
+  feedback: z.string().trim().min(1),
+  evidence: z.string().trim().min(1).max(200),
+  nextAction: z.string().trim().min(1),
+  rubricBreakdown: z.strictObject({
+    relevance: TrainingDimensionScoreSchema,
+    structure: TrainingDimensionScoreSchema,
+    specificity: TrainingDimensionScoreSchema,
+    resilience: TrainingDimensionScoreSchema,
   }),
   ...CoachFeedbackFields,
 });

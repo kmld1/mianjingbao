@@ -88,6 +88,7 @@ export async function GET(request: Request) {
       effectiveProviderName: effective?.name ?? null,
       effectiveModel: effective?.models.flash ?? null,
       cloudAllowed: runtime.policyMode === "hybrid",
+      ...(runtime.configurationError ? { configurationError: runtime.configurationError } : {}),
     },
   }));
 }

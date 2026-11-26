@@ -1,8 +1,6 @@
 import {
   getProviderPreset,
-  isLocalPresetType,
-  localNetworkBaseURL,
-  validateBaseURL,
+  providerEndpoint,
   type NetworkScope,
   type ProviderCapabilities,
   type ProviderType,
@@ -95,20 +93,8 @@ export interface NormalizeProviderInput {
 
 export function normalizeProviderConfig(input: NormalizeProviderInput): ProviderConfig {
   const preset = getProviderPreset(input.type);
-  const base = validateBaseURL(input.baseURL.trim());
-  if (!base.ok) {
-    if (base.error === "credentials_in_url") throw new Error("请将 Base URL 中的凭证移到单独的 API Key 字段。");
-    if (base.error === "fragment_in_url") throw new Error("Base URL 不能包含 # 片段。");
-    throw new Error(`无效的 Base URL（${base.error}）：只允许 http/https 地址。`);
-  }
   const requestedScope: NetworkScope = input.networkScope ?? preset.networkScope ?? "cloud";
-  if (isLocalPresetType(input.type) && requestedScope !== "local") {
-    throw new Error(`${preset.name} 是本地模型服务，网络范围只能是本地。`);
-  }
-  const baseURL = requestedScope === "local" ? localNetworkBaseURL(base.normalized) : base.normalized;
-  if (!baseURL) {
-    throw new Error("本地范围只允许本机或私有网络的 IP 地址，也可以使用 localhost。");
-  }
+  const baseURL = providerEndpoint(input.type, requestedScope, input.baseURL);
   const model = input.model.trim();
   if (!model) {
     throw new Error("模型名称不能为空。");

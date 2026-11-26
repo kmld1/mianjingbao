@@ -1,8 +1,46 @@
 import OpenAI from "openai";
 import type { ChatCompletionChunk } from "openai/resources/chat/completions";
 import { AIError, classifyProviderError } from "./errors";
-import { getProviderProtocol, localNetworkBaseURL, validateBaseURL } from "./provider-catalog";
+import { getProviderProtocol, providerEndpoint } from "./provider-catalog";
 import type { ProviderConfig } from "./providers";
+import { normalizeChatUsage, type ChatUsage } from "./usage";
+
+export type { ChatUsage } from "./usage";
+
+export type GenerationCompletion =
+  | { kind: "complete"; finishReason: string }
+  | { kind: "truncated"; finishReason: "length" | "max_tokens" }
+  | { kind: "unknown"; finishReason: string | null };
+
+export function classifyGenerationCompletion(finishReason: unknown): GenerationCompletion {
+  switch (finishReason) {
+    case "stop":
+    case "end_turn":
+    case "stop_sequence":
+      return { kind: "complete", finishReason };
+    case "length":
+    case "max_tokens":
+      return { kind: "truncated", finishReason };
+    default:
+      return { kind: "unknown", finishReason: typeof finishReason === "string" ? finishReason : null };
+  }
+}
+
+/** Ignore empty frames and never let a later stop override earlier truncation. */
+export function updateGenerationCompletion(previous: GenerationCompletion, finishReason: unknown): GenerationCompletion {
+  if (finishReason == null || previous.kind === "truncated") return previous;
+  const observed = classifyGenerationCompletion(finishReason);
+  return previous.finishReason === null || observed.kind !== "complete" ? observed : previous;
+}
+
+export function requireCompleteGeneration(completion: GenerationCompletion, providerId: string): void {
+  if (completion.kind === "truncated") {
+    throw new AIError("AI_OUTPUT_TRUNCATED", "模型输出达到长度上限，请重试。", { providerId });
+  }
+  if (completion.kind === "unknown") {
+    throw new AIError("AI_OUTPUT_INCOMPLETE", "模型未确认输出完整结束，请重试。", { providerId });
+  }
+}
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
@@ -17,12 +55,6 @@ export interface ChatRequest {
   responseFormat?: { type: "json_object" };
   stream?: boolean;
   signal?: AbortSignal;
-}
-
-export interface ChatUsage {
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
 }
 
 export interface ChatResponse {
@@ -79,12 +111,7 @@ function normalizeTransportError(err: unknown, providerId: string, signal?: Abor
 }
 
 function toUsage(usage?: { prompt_tokens?: number | null; completion_tokens?: number | null; total_tokens?: number | null } | null): ChatUsage | null {
-  if (!usage || usage.prompt_tokens === undefined || usage.completion_tokens === undefined) return null;
-  return {
-    promptTokens: usage.prompt_tokens ?? 0,
-    completionTokens: usage.completion_tokens ?? 0,
-    totalTokens: usage.total_tokens ?? (usage.prompt_tokens ?? 0) + (usage.completion_tokens ?? 0),
-  };
+  return normalizeChatUsage(usage?.prompt_tokens, usage?.completion_tokens, usage?.total_tokens);
 }
 
 export interface ChatTransport {
@@ -116,9 +143,9 @@ function createOpenAITransport(provider: ProviderConfig, baseURL: URL): ChatTran
         { signal: timed.signal }
       );
       return {
-        content: completion.choices[0]?.message?.content ?? null,
+        content: completion.choices?.[0]?.message?.content ?? null,
         usage: toUsage(completion.usage),
-        finishReason: completion.choices[0]?.finish_reason ?? null,
+        finishReason: completion.choices?.[0]?.finish_reason ?? null,
       };
     } catch (err) {
       throw normalizeTransportError(err, provider.id, request.signal, timed);
@@ -224,13 +251,6 @@ interface AnthropicPayload {
   content?: Array<{ type?: string; text?: string }>;
   usage?: { input_tokens?: number; output_tokens?: number };
   stop_reason?: string | null;
-}
-
-function anthropicUsage(usage?: AnthropicPayload["usage"], fallbackPrompt = 0, fallbackCompletion = 0): ChatUsage | null {
-  const prompt = usage?.input_tokens ?? fallbackPrompt;
-  const completion = usage?.output_tokens ?? fallbackCompletion;
-  if (!usage && prompt === 0 && completion === 0) return null;
-  return { promptTokens: prompt, completionTokens: completion, totalTokens: prompt + completion };
 }
 
 function sseData(block: string): string {
@@ -340,7 +360,7 @@ function createAnthropicTransport(provider: ProviderConfig, baseURL: URL): ChatT
         .join("");
       return {
         content: content || null,
-        usage: anthropicUsage(payload.usage),
+        usage: normalizeChatUsage(payload.usage?.input_tokens, payload.usage?.output_tokens),
         finishReason: payload.stop_reason ?? null,
       };
     } catch (err) {
@@ -352,9 +372,9 @@ function createAnthropicTransport(provider: ProviderConfig, baseURL: URL): ChatT
 
   async function* createStream(request: ChatRequest): AsyncGenerator<StreamChunk> {
     const timed = createTimedSignal(request.signal, CHAT_TIMEOUT_MS);
-    let promptTokens = 0;
-    let completionTokens = 0;
-    let finishReason: string | null = null;
+    let promptTokens: number | null = null;
+    let completionTokens: number | null = null;
+    let completion = classifyGenerationCompletion(null);
     try {
       const response = await postMessages({ ...request, stream: true }, timed);
       for await (const data of readSse(response)) {
@@ -381,21 +401,26 @@ function createAnthropicTransport(provider: ProviderConfig, baseURL: URL): ChatT
           const usage = payload.usage as AnthropicPayload["usage"] | undefined;
           completionTokens = usage?.output_tokens ?? completionTokens;
           const delta = payload.delta as { stop_reason?: string | null } | undefined;
-          finishReason = delta?.stop_reason ?? finishReason;
+          completion = updateGenerationCompletion(completion, delta?.stop_reason);
           continue;
         }
         if (payload.type === "message_stop") {
           yield {
             delta: "",
-            finishReason,
-            usage: promptTokens + completionTokens > 0 ? anthropicUsage(undefined, promptTokens, completionTokens) : null,
+            finishReason: completion.finishReason,
+            usage: normalizeChatUsage(promptTokens, completionTokens),
           };
           return;
         }
       }
       throw streamInterrupted(provider.id);
     } catch (err) {
-      throw normalizeTransportError(err, provider.id, request.signal, timed);
+      const error = normalizeTransportError(err, provider.id, request.signal, timed);
+      // Anthropic may report usage before message_stop, even if the stream then breaks.
+      throw new AIError(error.code, error.message, {
+        ...error,
+        usage: normalizeChatUsage(promptTokens, completionTokens),
+      });
     } finally {
       timed.clear();
     }
@@ -423,14 +448,12 @@ function createAnthropicTransport(provider: ProviderConfig, baseURL: URL): ChatT
 }
 
 export function createChatTransport(provider: ProviderConfig): ChatTransport {
-  const address = provider.networkScope === "local"
-    ? localNetworkBaseURL(provider.baseURL)
-    : validateBaseURL(provider.baseURL).normalized;
-  if (!address) {
-    const message = provider.networkScope === "local" ? "本地模型需要有效的本机或私有网络 IP 地址。" : "模型服务的 Base URL 无效。";
-    throw new AIError("AI_PROVIDER_UNREACHABLE", message, { providerId: provider.id });
+  let baseURL: URL;
+  try {
+    baseURL = new URL(providerEndpoint(provider.type, provider.networkScope, provider.baseURL));
+  } catch (error) {
+    throw new AIError("AI_PROVIDER_UNREACHABLE", (error as Error).message, { providerId: provider.id });
   }
-  const baseURL = new URL(address);
   return getProviderProtocol(provider.type) === "anthropic"
     ? createAnthropicTransport(provider, baseURL)
     : createOpenAITransport(provider, baseURL);

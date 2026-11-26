@@ -1,0 +1,17 @@
+{
+  "name": "@mianjingbao/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MJB-NEXT 前后端 IPC 契约（TypeScript 侧）。Rust 侧 serde 结构必须与本包保持一致。",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint src/"
+  },
+  "devDependencies": {
+    "typescript": "^5"
+  }
+}

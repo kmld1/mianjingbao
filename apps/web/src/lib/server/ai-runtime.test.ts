@@ -283,7 +283,7 @@ describe("runAI observability and fallback", () => {
     expect(data).toEqual({ score: 9, comment: "很好" });
     expect(meta.providerId).toBe("fake-local");
     expect(meta.totalTokens).toBe(150);
-    expect(meta.estimatedCostCNY).toBe(0);
+    expect(meta).toMatchObject({ estimatedCostCNY: null, costStatus: "unknown", usageStatus: "complete", requestCount: 1 });
     expect(meta.latencyMs).toBeGreaterThanOrEqual(0);
 
     const logs = await prisma.aiCallLog.findMany({});
@@ -541,5 +541,94 @@ describe("runAIStream", () => {
     expect(logs).toHaveLength(1);
     expect(logs[0].success).toBe(false);
     expect(logs[0].errorCode).toBe("AI_STREAM_INTERRUPTED");
+  });
+});
+
+describe("MJB usage and HTTPS with mocked transport", () => {
+  beforeEach(async () => {
+    await prisma.appConfig.deleteMany({ where: { key: { in: ["ai.policy", "ai.providers"] } } });
+    await prisma.aiCallLog.deleteMany();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function selectModel(baseURL: string, opts: { model?: string; proModel?: string } = {}) {
+    await prisma.appConfig.createMany({ data: [
+      { key: "ai.policy", category: "ai", value: JSON.stringify({ mode: "hybrid", activeProviderId: "metered", fallback: [] }) },
+      { key: "ai.providers", category: "ai", value: JSON.stringify([{
+        id: "metered", type: "deepseek", networkScope: "cloud", baseURL, model: opts.model ?? "deepseek-flash", proModel: opts.proModel,
+      }]) },
+    ] });
+  }
+
+  function completion(content: string, usage: Record<string, number | null>) {
+    return new Response(JSON.stringify({
+      choices: [{ message: { content }, finish_reason: "stop" }], usage,
+    }), { headers: { "Content-Type": "application/json" } });
+  }
+
+  const options = { taskType: "usage-evidence", messages: [{ role: "user" as const, content: "synthetic request" }], schema: SCHEMA };
+
+  test("cost uses the default model rate and both requests, including provider-reported total", async () => {
+    await selectModel("https://api.deepseek.com/v1");
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(completion("invalid", { prompt_tokens: 5, completion_tokens: 2, total_tokens: 9 }))
+      .mockResolvedValueOnce(completion('{"score":9,"comment":"ok"}', { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { runAI } = await loadRuntime();
+    const { meta } = await runAI(options);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(meta).toMatchObject({
+      promptTokens: 15, completionTokens: 6, totalTokens: 23, requestCount: 2, usageStatus: "complete", costStatus: "estimated",
+    });
+    expect(meta.estimatedCostCNY).toBeCloseTo(0.000027, 12);
+    expect(await prisma.aiCallLog.findFirst()).toMatchObject({ totalTokens: 23, estimatedCostCNY: meta.estimatedCostCNY });
+  });
+
+  test("partial provider response keeps a reported zero and leaves other counters unknown", async () => {
+    await selectModel("https://api.deepseek.com/v1");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(completion('{"score":9,"comment":"ok"}', {
+      prompt_tokens: 0, completion_tokens: null, total_tokens: 6,
+    })));
+    const { runAI } = await loadRuntime();
+    const { meta } = await runAI(options);
+    const expected = {
+      promptTokens: 0, completionTokens: null, totalTokens: 6, requestCount: 1,
+      usageStatus: "partial", estimatedCostCNY: null, costStatus: "unknown",
+    };
+    expect(meta).toMatchObject(expected);
+    expect(await prisma.aiCallLog.findFirst()).toMatchObject(expected);
+  });
+
+  test("a different configured model does not inherit the default model's rate", async () => {
+    await selectModel("https://api.deepseek.com/v1", { proModel: "different-model" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(completion('{"score":9,"comment":"ok"}', { prompt_tokens: 5, completion_tokens: 3 })));
+    const { runAI } = await loadRuntime();
+    expect((await runAI({ ...options, modelTier: "pro" })).meta).toMatchObject({
+      model: "different-model", totalTokens: 8, usageStatus: "complete", estimatedCostCNY: null, costStatus: "unknown",
+    });
+  });
+
+  test("repair timeout logs previously reported usage and unknown total cost", async () => {
+    await selectModel("https://api.deepseek.com/v1");
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(completion("invalid", { prompt_tokens: 5, completion_tokens: 3 }))
+      .mockResolvedValueOnce(new Response(null, { status: 408 })));
+    const { runAI } = await loadRuntime();
+    await expect(runAI(options)).rejects.toMatchObject({ code: "AI_TIMEOUT" });
+    expect(await prisma.aiCallLog.findFirst()).toMatchObject({
+      success: false, errorCode: "AI_TIMEOUT", promptTokens: 5, completionTokens: 3, totalTokens: 8,
+      requestCount: 2, usageStatus: "partial", estimatedCostCNY: null, costStatus: "unknown",
+    });
+  });
+
+  test("an active historic HTTP cloud configuration reports HTTPS before any transport invocation", async () => {
+    await selectModel("http://example.invalid/v1");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { resolveAiRuntimeConfig, runAI } = await loadRuntime();
+    expect(await resolveAiRuntimeConfig()).toMatchObject({ activeProviderId: null, configurationError: expect.stringContaining("HTTPS") });
+    await expect(runAI(options)).rejects.toMatchObject({ message: expect.stringContaining("HTTPS") });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await prisma.aiCallLog.count()).toBe(0);
   });
 });
