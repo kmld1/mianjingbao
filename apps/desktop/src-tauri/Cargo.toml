@@ -4,7 +4,7 @@ version = "1.0.0"
 description = "面经宝 MianJingBao — MJB-NEXT Tauri 2 桌面应用"
 authors = ["kmld1"]
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.94"
 publish = false
 # `src/bin/mjb-cli.rs` 提供共享恢复核心的本地维护 CLI；桌面应用仍是默认运行目标。
 default-run = "mianjingbao-desktop"
@@ -33,7 +33,7 @@ futures-util = "0.3"
 sha2 = "0.10"
 hex = "0.4"
 uuid = { version = "1", features = ["v4"] }
-url = "2"
+url = "2.5.9"
 async-trait = "0.1"
 aes-gcm = "0.11"
 rand = "0.9"
@@ -42,7 +42,7 @@ keyring = "4"
 zeroize = "1.9"
 zip = { version = "7.3.0", default-features = false, features = ["deflate"] }
 pdf-extract = "0.12.1"
-quick-xml = "0.38.4"
+quick-xml = "0.42.0"
 encoding_rs = "0.8.35"
 
 [target.'cfg(unix)'.dependencies]
@@ -50,6 +50,9 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Wdk_Storage_FileSystem", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[patch.crates-io]
+ctutils = { path = "vendor/ctutils-0.4.4" }
 
 [profile.release]
 codegen-units = 1

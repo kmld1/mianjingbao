@@ -1,14 +1,14 @@
 # 面经宝 MianJingBao
 
-面向 Windows 和 macOS 的本地 AI 面试训练工具。简历与 JD → 岗位匹配 → 模拟面试 → 证据复盘 → 专项练习与换题复测。数据默认保存在你选择的本地资料库，不需要账号、云数据库或 Docker。
+面向 Windows x64 的本地 AI 面试训练工具。简历与 JD → 岗位匹配 → 模拟面试 → 证据复盘 → 专项练习与换题复测。数据默认保存在你选择的本地资料库，不需要账号、云数据库或 Docker。
 
 当前候选版本为 `v1.0.0`。产品范围见 [路线图](docs/ROADMAP.md)，界面与交互约定见 [DESIGN.md](DESIGN.md)。
 
 ## 下载与安装
 
-v1.0.0 的安装包将在 Windows x64 和 macOS Apple Silicon 安装验收、签名与分发决策完成后通过 GitHub Releases 提供。安装前按对应发布说明核对 SHA-256、平台及签名状态。
+v1.0.0 的 Windows x64 NSIS 安装包将在实机验收和 Authenticode 签名核验完成后通过 GitHub Releases 提供。安装前按发布说明核对 SHA-256 和发布者签名。
 
-安装不需要 Node、npm、Docker 或 `.env`。macOS 安装包必须在 macOS 主机上构建和实装验证；Windows 无法交叉生成可验收的 DMG。
+安装不需要 Node、npm、Docker 或 `.env`。全机安装需要管理员批准，应用日常运行使用当前 Windows 用户账户。
 
 ## 第一次使用：从安装到一份复盘
 
@@ -77,7 +77,7 @@ Windows 卸载默认不删除资料库；重装后可继续使用原数据。升
 
 ## 从源码构建 v1.0.0
 
-需要 Node.js `^20.19 || ^22.12 || >=24`、npm、Rust 和对应平台的 Tauri 构建工具链。在 Windows x64 和 Apple Silicon Mac 上分别生成原生安装包。
+在 Windows x64 上使用 Node.js `^20.19 || ^22.12 || >=24`、npm、Rust 1.94 或更新的 MSVC 工具链和 WebView2。CI 使用 Node.js 24，并从公开 Prisma 迁移和虚构数据生成回归夹具。
 
 ```sh
 npm ci
@@ -88,16 +88,11 @@ cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-ta
 ```
 
 ```powershell
-# Windows x64，生成 NSIS 安装包
-npm run build:tauri --workspace=@mianjingbao/desktop -- --bundles nsis --ci -- --locked
+# 构建供本机开发验证的 NSIS 安装包
+npm run build:tauri --workspace=@mianjingbao/desktop -- --target x86_64-pc-windows-msvc --bundles nsis --no-sign --ci -- --locked
 ```
 
-```sh
-# Apple Silicon，生成 APP 和 DMG
-npm run build:tauri --workspace=@mianjingbao/desktop -- --bundles app,dmg --ci -- --locked
-```
-
-安装包位于 `apps/desktop/src-tauri/target/release/bundle/`。迁移与崩溃恢复回归需要验收包内的合成夹具。GitHub Actions 提供手动构建入口。
+安装包位于 `apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`。GitHub Actions 的手动构建记录内部验证包的哈希。正式发行使用签名并完成实机安装验收的 Windows 安装包。
 
 ### 维护旧版 Electron 和 Next.js
 
@@ -114,22 +109,19 @@ npm run desktop:stage      # next build + 复制 standalone/public/migrations/�
 npx electron apps/desktop  # 未打包模式，使用 apps/desktop/stage
 
 npm run desktop:pack:win   # Windows x64 NSIS，产物在 apps/desktop/release/
-npm run desktop:pack:mac   # macOS Apple Silicon DMG，必须在 macOS 上执行
 ```
 
 原生构建验证入口：
 
 ```sh
 npm run verify:win   # typecheck + lint + test + Prisma validate + Windows 打包
-npm run verify:mac   # typecheck + lint + test + Prisma validate + macOS 打包
 ```
 
 桌面运行时使用 Electron 自带的 Node，不调用系统 Node/npm，不下载数据库引擎。应用只监听 `127.0.0.1` 的随机端口，并注入每次启动生成的高进程凭证；普通浏览器无法访问页面或业务 API。
 
 ## 当前验证状态
 
-- **Windows x64**：可构建 NSIS 安装包；当前候选未签名，已完成本机解包运行与关键数据操作烟测。安装向导、升级和卸载重装的干净系统验收仍需在独立 Windows 环境复核。
-- **macOS Apple Silicon**：构建配置和 CI 入口已就绪；本批交付没有 macOS 实机，未提供下载，也未验证 DMG 安装、Gatekeeper、签名或公证。
+- **Windows x64**：已完成原生业务回归和 NSIS 解包比对。正式发行还需以签名后的安装包完成安装生命周期验收。
 - **真实模型**：仓库内验证以本机模拟服务和流程测试为主；真实厂商连通性需要你自己的凭证逐家实测，不能由模拟服务替代。
 - **许可证**：项目采用 [MIT 许可证](LICENSE)，版权署名为 kmld1。第三方组件声明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 

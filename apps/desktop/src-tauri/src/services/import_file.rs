@@ -97,7 +97,7 @@ fn parse_docx(bytes: &[u8]) -> Result<String, AppError> {
     }
     let xml = read_docx_xml(document, MAX_DOCX_XML_BYTES)?;
     let invalid_xml = || AppError::validation("DOCX 正文 XML 无效。");
-    let mut reader = Reader::from_reader(xml.as_slice());
+    let mut reader = Reader::from_str(std::str::from_utf8(&xml).map_err(|_| invalid_xml())?);
     let mut out = String::new();
     let mut in_text = false;
     let mut depth = 0usize;
@@ -105,30 +105,25 @@ fn parse_docx(bytes: &[u8]) -> Result<String, AppError> {
         match reader.read_event().map_err(|_| invalid_xml())? {
             Event::Start(tag) => {
                 depth += 1;
-                in_text |= tag.local_name().as_ref() == b"t";
+                in_text |= tag.local_name().as_ref() == "t";
             }
             Event::End(tag) => {
                 depth = depth.checked_sub(1).ok_or_else(invalid_xml)?;
                 match tag.local_name().as_ref() {
-                    b"t" => in_text = false,
-                    b"p" => out.push('\n'),
+                    "t" => in_text = false,
+                    "p" => out.push('\n'),
                     _ => {}
                 }
             }
-            Event::Empty(tag) if tag.local_name().as_ref() == b"tab" => out.push('\t'),
-            Event::Empty(tag) if tag.local_name().as_ref() == b"br" => out.push('\n'),
-            Event::Text(text) if in_text => {
-                out.push_str(&text.xml10_content().map_err(|_| invalid_xml())?)
-            }
-            Event::CData(text) if in_text => {
-                out.push_str(&text.xml10_content().map_err(|_| invalid_xml())?)
-            }
+            Event::Empty(tag) if tag.local_name().as_ref() == "tab" => out.push('\t'),
+            Event::Empty(tag) if tag.local_name().as_ref() == "br" => out.push('\n'),
+            Event::Text(text) if in_text => out.push_str(&text.xml10_content()),
+            Event::CData(text) if in_text => out.push_str(&text.xml10_content()),
             Event::GeneralRef(reference) if in_text => {
                 if let Some(ch) = reference.resolve_char_ref().map_err(|_| invalid_xml())? {
                     out.push(ch);
                 } else {
-                    let name = reference.decode().map_err(|_| invalid_xml())?;
-                    out.push_str(resolve_xml_entity(&name).ok_or_else(invalid_xml)?);
+                    out.push_str(resolve_xml_entity(reference.as_ref()).ok_or_else(invalid_xml)?);
                 }
             }
             Event::DocType(_) => return Err(invalid_xml()),

@@ -21,9 +21,7 @@
     "desktop:stage": "npm run build && npm run stage --workspace=@mianjingbao/desktop",
     "desktop:pack:win": "npm run desktop:stage && npm run pack:win --workspace=@mianjingbao/desktop",
     "desktop:pack:win:dir": "npm run desktop:stage && npm run pack:win:dir --workspace=@mianjingbao/desktop",
-    "desktop:pack:mac": "npm run desktop:stage && npm run pack:mac --workspace=@mianjingbao/desktop",
     "verify:win": "npm run db:generate && npm run typecheck && npm run lint && npm test && npm run db:validate && npm run desktop:pack:win",
-    "verify:mac": "npm run db:generate && npm run typecheck && npm run lint && npm test && npm run db:validate && npm run desktop:pack:mac",
     "snapshot:source": "node scripts/source-snapshot.mjs",
     "db:generate": "npm exec --workspace=@mianjingbao/web -- prisma generate",
     "db:validate": "npm exec --workspace=@mianjingbao/web -- prisma validate"

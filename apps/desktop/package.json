@@ -8,7 +8,6 @@
     "stage": "node scripts/stage.mjs",
     "pack:win": "electron-builder --win nsis --config electron-builder.yml --publish never",
     "pack:win:dir": "electron-builder --win dir --config electron-builder.yml --publish never",
-    "pack:mac": "electron-builder --mac dmg --config electron-builder.yml --publish never",
     "dev:ui": "vite",
     "build:ui": "tsc --noEmit && vite build",
     "preview:ui": "vite preview",

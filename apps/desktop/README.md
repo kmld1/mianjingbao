@@ -16,7 +16,6 @@ npx electron apps/desktop  # 开发运行，使用 apps/desktop/stage
 
 ```bash
 npm run desktop:pack:win   # Windows x64 NSIS -> apps/desktop/release/面经宝-0.1.0-x64.exe
-npm run desktop:pack:mac   # 仅在 macOS 上执行；产出 arm64 DMG
 ```
 
 Electron 或 electron-builder 二进制下载直连 GitHub 失败时：
@@ -73,6 +72,6 @@ MIANJINGBAO_DESKTOP_USER_DATA="C:\\temp\\mjb-desktop-smoke" \
 
 ## 已知限制
 
-- Windows 安装包未签名；macOS 未在本机实装，未签名/公证。
+- 此目录的 Electron 构建命令用于复核旧版迁移基线。正式 Windows x64 安装包由 Tauri 构建并执行签名验收。
 - 同一操作系统用户下的恶意进程仍可读取 userData；本机隔离针对普通浏览器与其他应用的未授权访问。
 - 随机端口会改变页面 origin；草稿/主题通过本机 SQLite 与 host 级 cookie 保留。

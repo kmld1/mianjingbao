@@ -47,12 +47,3 @@ nsis:
   deleteAppDataOnUninstall: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
-
-mac:
-  icon: build/icon.png
-  target:
-    - target: dmg
-      arch:
-        - arm64
-  category: public.app-category.education
-  artifactName: "${productName}-${version}-${arch}.${ext}"
