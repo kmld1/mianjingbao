@@ -194,10 +194,10 @@ impl Transport {
                 if self.preset.capabilities.usage && stream {
                     body["stream_options"] = json!({ "include_usage": true });
                 }
-                if self.preset.capabilities.temperature {
-                    if let Some(temperature) = request.temperature {
-                        body["temperature"] = json!(temperature);
-                    }
+                if self.preset.capabilities.temperature
+                    && let Some(temperature) = request.temperature
+                {
+                    body["temperature"] = json!(temperature);
                 }
                 if let Some(max_tokens) = request.max_tokens {
                     if self.preset.capabilities.max_completion_tokens {
@@ -242,10 +242,10 @@ impl Transport {
                 if !system.is_empty() {
                     body["system"] = json!(system);
                 }
-                if self.preset.capabilities.temperature {
-                    if let Some(temperature) = request.temperature {
-                        body["temperature"] = json!(temperature);
-                    }
+                if self.preset.capabilities.temperature
+                    && let Some(temperature) = request.temperature
+                {
+                    body["temperature"] = json!(temperature);
                 }
                 body
             }
@@ -498,11 +498,11 @@ async fn process_openai_event(
         .as_array()
         .and_then(|choices| choices.first())
     {
-        if let Some(text) = choice["delta"]["content"].as_str() {
-            if !text.is_empty() {
-                *saw_delta = true;
-                let _ = tx.send(Ok(StreamEvent::Delta(text.to_string()))).await;
-            }
+        if let Some(text) = choice["delta"]["content"].as_str()
+            && !text.is_empty()
+        {
+            *saw_delta = true;
+            let _ = tx.send(Ok(StreamEvent::Delta(text.to_string()))).await;
         }
         if let Some(reason) = choice["finish_reason"].as_str() {
             *finish_reason = Some(reason.to_string());
@@ -542,11 +542,11 @@ async fn process_anthropic_event(
             }
         }
         Some("content_block_delta") => {
-            if let Some(text) = value["delta"]["text"].as_str() {
-                if !text.is_empty() {
-                    *saw_delta = true;
-                    let _ = tx.send(Ok(StreamEvent::Delta(text.to_string()))).await;
-                }
+            if let Some(text) = value["delta"]["text"].as_str()
+                && !text.is_empty()
+            {
+                *saw_delta = true;
+                let _ = tx.send(Ok(StreamEvent::Delta(text.to_string()))).await;
             }
         }
         Some("message_delta") => {

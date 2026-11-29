@@ -304,10 +304,8 @@ impl LibraryManager {
             .as_ref()
             .map(|lease| lease.operation())
             .transpose()?;
-        if switched {
-            if let Some(old) = guard.take() {
-                old.close().await;
-            }
+        if switched && let Some(old) = guard.take() {
+            old.close().await;
         }
         let mut candidate = None;
         let staged = async {
@@ -473,17 +471,17 @@ pub async fn ensure_library_identity(
     expected: Option<&str>,
 ) -> Result<String, AppError> {
     if let Some(existing) = read_library_identity(pool).await? {
-        if let Some(expected) = expected {
-            if expected != existing {
-                return Err(AppError::new(
-                    "LIBRARY_IDENTITY_MISMATCH",
-                    "资料库身份与注册记录不一致。请确认该路径未被其他资料库替换。",
-                )
-                .with_details(serde_json::json!({
-                    "expectedLibraryId": expected,
-                    "actualLibraryId": existing
-                })));
-            }
+        if let Some(expected) = expected
+            && expected != existing
+        {
+            return Err(AppError::new(
+                "LIBRARY_IDENTITY_MISMATCH",
+                "资料库身份与注册记录不一致。请确认该路径未被其他资料库替换。",
+            )
+            .with_details(serde_json::json!({
+                "expectedLibraryId": expected,
+                "actualLibraryId": existing
+            })));
         }
         return Ok(existing);
     }
@@ -525,20 +523,20 @@ pub async fn read_library_name(pool: &SqlitePool) -> Result<Option<String>, AppE
 
 pub fn resolve_library_path(library_dir: &Path) -> PathBuf {
     let pointer_path = library_dir.join(LIBRARY_POINTER_FILE);
-    if let Ok(raw) = std::fs::read_to_string(&pointer_path) {
-        if let Ok(pointer) = serde_json::from_str::<LibraryPointer>(&raw) {
-            let name = pointer.database.trim();
-            let safe = !name.is_empty()
-                && !name.contains("..")
-                && !name.contains('/')
-                && !name.contains(['\\', ':'])
-                && Path::new(name)
-                    .extension()
-                    .map(|ext| ext.eq_ignore_ascii_case("db"))
-                    .unwrap_or(false);
-            if safe {
-                return library_dir.join(name);
-            }
+    if let Ok(raw) = std::fs::read_to_string(&pointer_path)
+        && let Ok(pointer) = serde_json::from_str::<LibraryPointer>(&raw)
+    {
+        let name = pointer.database.trim();
+        let safe = !name.is_empty()
+            && !name.contains("..")
+            && !name.contains('/')
+            && !name.contains(['\\', ':'])
+            && Path::new(name)
+                .extension()
+                .map(|ext| ext.eq_ignore_ascii_case("db"))
+                .unwrap_or(false);
+        if safe {
+            return library_dir.join(name);
         }
     }
     library_dir.join(DEFAULT_DATABASE_FILE)
@@ -728,17 +726,17 @@ async fn guard_newer_than_app(pool: &SqlitePool) -> Result<(), AppError> {
         .fetch_one(pool)
         .await
         .map_err(map_sqlx)?;
-    if let Some(version) = max_version {
-        if version > APP_SCHEMA_VERSION {
-            return Err(AppError::new(
-                "DB_NEWER_THAN_APP",
-                "本地资料库由更高版本的面经宝创建。请升级应用后再打开；本程序不会覆盖更高版本数据。",
-            )
-            .with_details(serde_json::json!({
-                "databaseVersion": version,
-                "appVersion": APP_SCHEMA_VERSION
-            })));
-        }
+    if let Some(version) = max_version
+        && version > APP_SCHEMA_VERSION
+    {
+        return Err(AppError::new(
+            "DB_NEWER_THAN_APP",
+            "本地资料库由更高版本的面经宝创建。请升级应用后再打开；本程序不会覆盖更高版本数据。",
+        )
+        .with_details(serde_json::json!({
+            "databaseVersion": version,
+            "appVersion": APP_SCHEMA_VERSION
+        })));
     }
     Ok(())
 }

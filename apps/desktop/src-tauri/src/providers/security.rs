@@ -100,11 +100,11 @@ pub fn validate_base_url(raw: &str, scope: UrlScope) -> AiResult<Url> {
             }
         }
         UrlScope::Cloud => {
-            if let Ok(ip) = host.parse::<IpAddr>() {
-                if is_private_or_local(&ip) {
-                    return Err(AiError::new(AiErrorCode::NotConfigured)
-                        .with_message("云端模型不允许指向回环或私网地址。"));
-                }
+            if let Ok(ip) = host.parse::<IpAddr>()
+                && is_private_or_local(&ip)
+            {
+                return Err(AiError::new(AiErrorCode::NotConfigured)
+                    .with_message("云端模型不允许指向回环或私网地址。"));
             }
         }
     }

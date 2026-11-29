@@ -165,8 +165,8 @@ async fn switch_to_inner(
             }
         };
     let mut audit_written = false;
-    if let Ok(db) = manager.db().await {
-        if crate::db::repo::audit::insert_event(
+    if let Ok(db) = manager.db().await
+        && crate::db::repo::audit::insert_event(
             db.pool(),
             "library.switched",
             "library",
@@ -179,9 +179,8 @@ async fn switch_to_inner(
         )
         .await
         .is_ok()
-        {
-            audit_written = true;
-        }
+    {
+        audit_written = true;
     }
     if !audit_written {
         warnings.push("审计事件未写入。".to_string());

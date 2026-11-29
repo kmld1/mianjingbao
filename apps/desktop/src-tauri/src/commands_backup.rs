@@ -121,12 +121,12 @@ pub async fn restore_library_backup(
             &state.secrets,
         )
         .await?;
-    if outcome.switched_current_library {
-        if let Some(bytes) = outcome.workspace_preferences.take() {
-            match state.preferences.restore_missing(&bytes) {
-                Ok(restored) => outcome.workspace_restored = restored,
-                Err(error) => outcome.workspace_restore_error = Some(error.code),
-            }
+    if outcome.switched_current_library
+        && let Some(bytes) = outcome.workspace_preferences.take()
+    {
+        match state.preferences.restore_missing(&bytes) {
+            Ok(restored) => outcome.workspace_restored = restored,
+            Err(error) => outcome.workspace_restore_error = Some(error.code),
         }
     }
     if let Ok(db) = manager.db().await {

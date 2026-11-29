@@ -380,13 +380,13 @@ async fn verify_database_pool(
             "appVersion": crate::db::APP_SCHEMA_VERSION
         })));
     }
-    if let Some(expected) = expected_schema {
-        if version != expected {
-            return Err(AppError::new(
-                "BACKUP_MANIFEST_MISMATCH",
-                "备份清单的 Schema 版本与数据库不一致。",
-            ));
-        }
+    if let Some(expected) = expected_schema
+        && version != expected
+    {
+        return Err(AppError::new(
+            "BACKUP_MANIFEST_MISMATCH",
+            "备份清单的 Schema 版本与数据库不一致。",
+        ));
     }
     for table in [
         "resume_fts",
@@ -413,14 +413,14 @@ async fn verify_database_pool(
         }
     }
     let counts = query_counts(pool).await?;
-    if let Some(expected) = expected_counts {
-        if &counts != expected {
-            return Err(AppError::new(
-                "BACKUP_MANIFEST_MISMATCH",
-                "备份清单中的数据量与数据库不一致。",
-            )
-            .with_details(json!({"expected": expected, "actual": counts})));
-        }
+    if let Some(expected) = expected_counts
+        && &counts != expected
+    {
+        return Err(AppError::new(
+            "BACKUP_MANIFEST_MISMATCH",
+            "备份清单中的数据量与数据库不一致。",
+        )
+        .with_details(json!({"expected": expected, "actual": counts})));
     }
     Ok(counts)
 }
@@ -850,20 +850,20 @@ async fn create_backup_inner(
     }
 
     let mut workspace = None;
-    if let Some(preferences) = &options.preferences_path {
-        if preferences.is_file() {
-            let entry_path = "workspace/preferences.json".to_string();
-            let file = plan_from_file(&entry_path, preferences.clone())?;
-            if file.bytes > 10 * 1024 * 1024 {
-                return Err(AppError::validation("偏好文件过大，未纳入备份。"));
-            }
-            workspace = Some(BackupFile {
-                path: entry_path,
-                sha256: file.sha256.clone(),
-                bytes: file.bytes,
-            });
-            plans.push(file);
+    if let Some(preferences) = &options.preferences_path
+        && preferences.is_file()
+    {
+        let entry_path = "workspace/preferences.json".to_string();
+        let file = plan_from_file(&entry_path, preferences.clone())?;
+        if file.bytes > 10 * 1024 * 1024 {
+            return Err(AppError::validation("偏好文件过大，未纳入备份。"));
         }
+        workspace = Some(BackupFile {
+            path: entry_path,
+            sha256: file.sha256.clone(),
+            bytes: file.bytes,
+        });
+        plans.push(file);
     }
 
     let mut credentials = CredentialsManifest {

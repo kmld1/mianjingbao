@@ -127,10 +127,10 @@ fn report_progress(percent: u8, stage: &str) {
     let Some(slot) = PROGRESS_SINK.get() else {
         return;
     };
-    if let Ok(guard) = slot.lock() {
-        if let Some(sink) = guard.as_ref() {
-            sink(percent, stage);
-        }
+    if let Ok(guard) = slot.lock()
+        && let Some(sink) = guard.as_ref()
+    {
+        sink(percent, stage);
     }
 }
 
@@ -254,10 +254,10 @@ pub(crate) fn recover_imports(dir: &Path) -> Result<(), AppError> {
             if !reports.is_dir() || stage.join("reports").try_exists()? {
                 return Err(AppError::database("导入资料库已发布，但报告路径需要恢复。"));
             }
-            if let Some(expected) = &intent.pointer {
-                if fs::read_to_string(&pointer)? != *expected {
-                    return Err(AppError::conflict("资料库指针在导入恢复期间发生变化。"));
-                }
+            if let Some(expected) = &intent.pointer
+                && fs::read_to_string(&pointer)? != *expected
+            {
+                return Err(AppError::conflict("资料库指针在导入恢复期间发生变化。"));
             }
             if !stage.join("committed").try_exists()? {
                 crate::durability::create_synced(&stage.join("committed"), b"1")?;
@@ -531,10 +531,9 @@ async fn import_staged(
         if let Ok(row) = sqlx::query(sqlx::AssertSqlSafe(sql))
             .fetch_one(source)
             .await
+            && let Some(value) = opt_string(&row, "value")
         {
-            if let Some(value) = opt_string(&row, "value") {
-                max_updated.insert(table.to_string(), Value::String(value));
-            }
+            max_updated.insert(table.to_string(), Value::String(value));
         }
     }
 

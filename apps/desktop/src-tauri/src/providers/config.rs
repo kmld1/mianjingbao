@@ -140,10 +140,10 @@ pub async fn load_settings(
         if config.provider_id != provider_id {
             continue;
         }
-        if let Ok((_, url, _, _)) = validate_config(&config) {
-            if store.has(provider_id, &origin_of(&url)).await? {
-                has_keys.push(provider_id.to_string());
-            }
+        if let Ok((_, url, _, _)) = validate_config(&config)
+            && store.has(provider_id, &origin_of(&url)).await?
+        {
+            has_keys.push(provider_id.to_string());
         }
         providers.push(config);
     }
@@ -165,13 +165,11 @@ pub async fn save_config(
     let previous = repo::config::get(pool, &config_key(&config.provider_id)).await?;
     if let Some(previous) =
         previous.and_then(|value| serde_json::from_value::<ProviderConfig>(value).ok())
+        && let Ok((_, previous_url, _, _)) = validate_config(&previous)
+        && origin_of(&previous_url) != origin_of(&url)
     {
-        if let Ok((_, previous_url, _, _)) = validate_config(&previous) {
-            if origin_of(&previous_url) != origin_of(&url) {
-                // 来源变化：旧密钥不得沿用。
-                store.clear_provider(&config.provider_id).await?;
-            }
-        }
+        // 来源变化：旧密钥不得沿用。
+        store.clear_provider(&config.provider_id).await?;
     }
     let normalized = ProviderConfig {
         provider_id: config.provider_id.clone(),

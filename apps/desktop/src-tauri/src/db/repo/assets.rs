@@ -675,10 +675,10 @@ pub async fn delete_role_task(pool: &SqlitePool, id: &str) -> Result<(), AppErro
 
 fn detail_text(detail: &Value, keys: &[&str]) -> String {
     for key in keys {
-        if let Some(value) = detail.get(*key).and_then(Value::as_str) {
-            if !value.trim().is_empty() {
-                return value.trim().to_string();
-            }
+        if let Some(value) = detail.get(*key).and_then(Value::as_str)
+            && !value.trim().is_empty()
+        {
+            return value.trim().to_string();
         }
     }
     String::new()

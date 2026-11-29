@@ -488,20 +488,20 @@ pub async fn generate_tasks(
     if !["low", "medium", "high"].contains(&priority) {
         return Err(AppError::validation("不支持的任务优先级。"));
     }
-    if let Some(difficulty) = input.difficulty.as_deref() {
-        if !["easy", "medium", "hard"].contains(&difficulty) {
-            return Err(AppError::validation("不支持的任务难度。"));
-        }
+    if let Some(difficulty) = input.difficulty.as_deref()
+        && !["easy", "medium", "hard"].contains(&difficulty)
+    {
+        return Err(AppError::validation("不支持的任务难度。"));
     }
     let case_id = input
         .case_id
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    if let Some(case_id) = case_id {
-        if repo::case::get(pool, case_id).await?.is_none() {
-            return Err(AppError::new("NOT_FOUND", "岗位准备案例不存在。"));
-        }
+    if let Some(case_id) = case_id
+        && repo::case::get(pool, case_id).await?.is_none()
+    {
+        return Err(AppError::new("NOT_FOUND", "岗位准备案例不存在。"));
     }
     let mut created = Vec::new();
     let mut skipped = Vec::new();

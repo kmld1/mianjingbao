@@ -329,10 +329,10 @@ fn validate_coach(value: &Value) -> Result<CoachAiOutput, String> {
     if output.message.trim().is_empty() {
         return Err("message 不能为空。".into());
     }
-    if let Some(recommendation) = &output.recommendation {
-        if recommendation.evidence_ids.is_empty() || recommendation.reason.trim().is_empty() {
-            return Err("推荐必须解释采用的证据。".into());
-        }
+    if let Some(recommendation) = &output.recommendation
+        && (recommendation.evidence_ids.is_empty() || recommendation.reason.trim().is_empty())
+    {
+        return Err("推荐必须解释采用的证据。".into());
     }
     Ok(output)
 }

@@ -175,31 +175,30 @@ pub async fn create_interview_with(
         return Err(AppError::validation("面试轮次至少为 1。"));
     }
     let mut input = input.clone();
-    if !input.company_profile_id.trim().is_empty() {
-        if let Some(profile) =
+    if !input.company_profile_id.trim().is_empty()
+        && let Some(profile) =
             repo::assets::get_company(pool, input.company_profile_id.trim()).await?
-        {
-            let detail = &profile.detail;
-            let style = detail
-                .get("interviewStyle")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let focus = detail
-                .get("focusPoints")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join("、")
-                })
-                .unwrap_or_default();
-            input.jd_summary = format!(
-                "{}\n公司面试风格：{}；关注点：{}",
-                input.jd_summary, style, focus
-            );
-        }
+    {
+        let detail = &profile.detail;
+        let style = detail
+            .get("interviewStyle")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let focus = detail
+            .get("focusPoints")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("、")
+            })
+            .unwrap_or_default();
+        input.jd_summary = format!(
+            "{}\n公司面试风格：{}；关注点：{}",
+            input.jd_summary, style, focus
+        );
     }
     let session = repo::interview::create(
         pool,

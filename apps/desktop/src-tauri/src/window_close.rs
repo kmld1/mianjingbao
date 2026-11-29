@@ -58,20 +58,20 @@ fn request_close(app: &AppHandle) {
 }
 
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
-    if let WindowEvent::CloseRequested { api, .. } = event {
-        if window.label() == MAIN {
-            api.prevent_close();
-            request_close(window.app_handle());
-        }
+    if let WindowEvent::CloseRequested { api, .. } = event
+        && window.label() == MAIN
+    {
+        api.prevent_close();
+        request_close(window.app_handle());
     }
 }
 
 pub fn on_app_event(app: &AppHandle, event: RunEvent) {
-    if let RunEvent::ExitRequested { api, .. } = event {
-        if app.get_webview_window(MAIN).is_some() {
-            api.prevent_exit();
-            request_close(app);
-        }
+    if let RunEvent::ExitRequested { api, .. } = event
+        && app.get_webview_window(MAIN).is_some()
+    {
+        api.prevent_exit();
+        request_close(app);
     }
 }
 

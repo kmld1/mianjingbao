@@ -252,10 +252,10 @@ impl AppState {
     }
 
     pub fn cancel_analysis(&self, request_id: &str) -> bool {
-        if let Ok(cancels) = self.analysis_cancels.lock() {
-            if let Some(tx) = cancels.get(request_id) {
-                return tx.send(true).is_ok();
-            }
+        if let Ok(cancels) = self.analysis_cancels.lock()
+            && let Some(tx) = cancels.get(request_id)
+        {
+            return tx.send(true).is_ok();
         }
         false
     }
@@ -351,10 +351,11 @@ pub fn run() {
                 .ok()
                 .map(|prefs| prefs.window_layout());
             app.manage(state);
-            if let (Some(window), Some(layout)) = (app.get_webview_window("main"), layout) {
-                if (960..=10000).contains(&layout.width) && (640..=10000).contains(&layout.height) {
-                    let _ = window.set_size(tauri::LogicalSize::new(layout.width, layout.height));
-                }
+            if let (Some(window), Some(layout)) = (app.get_webview_window("main"), layout)
+                && (960..=10000).contains(&layout.width)
+                && (640..=10000).contains(&layout.height)
+            {
+                let _ = window.set_size(tauri::LogicalSize::new(layout.width, layout.height));
             }
             Ok(())
         })
