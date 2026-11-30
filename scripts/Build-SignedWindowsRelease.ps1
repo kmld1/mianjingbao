@@ -54,7 +54,7 @@ try {
     $env:CARGO_TARGET_DIR = Join-Path $output 'cargo'
     $env:TAURI_WINDOWS_SIGNTOOL_PATH = $SignTool
     foreach ($name in 'TAURI_CONFIG', 'TAURI_BUNDLE', 'CARGO_BUILD_TARGET') {
-        [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+        [Environment]::SetEnvironmentVariable($name, [NullString]::Value, 'Process')
     }
     $desktop = Join-Path $repo 'apps/desktop/src-tauri'
     $config = Get-Content -Raw -LiteralPath (Join-Path $desktop 'tauri.conf.json') | ConvertFrom-Json
@@ -104,5 +104,9 @@ try {
         ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'signed-build.json') -Encoding utf8
 } finally {
     Pop-Location
-    foreach ($name in $envNames) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+    foreach ($name in $envNames) {
+        $value = $saved[$name]
+        if ($null -eq $value) { $value = [NullString]::Value }
+        [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+    }
 }

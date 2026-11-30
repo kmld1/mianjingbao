@@ -302,7 +302,7 @@ foreach ($name in @('MJB_QA_DATA_DIR','WEBVIEW2_USER_DATA_FOLDER','WEBVIEW2_ADDI
     $environment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 try {
-    foreach ($name in $environment.Keys) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+    foreach ($name in $environment.Keys) { [Environment]::SetEnvironmentVariable($name, [NullString]::Value, 'Process') }
     $env:APPDATA = $appData
     $env:LOCALAPPDATA = $localData
     Invoke-Setup
@@ -378,6 +378,10 @@ try {
     $state.error = $_.Exception.Message
     throw
 } finally {
-    foreach ($name in $environment.Keys) { [Environment]::SetEnvironmentVariable($name, $environment[$name], 'Process') }
+    foreach ($name in $environment.Keys) {
+        $value = $environment[$name]
+        if ($null -eq $value) { $value = [NullString]::Value }
+        [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+    }
     $state | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'installed-gate.json') -Encoding utf8
 }
