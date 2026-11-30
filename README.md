@@ -6,7 +6,7 @@
 
 ## 下载与安装
 
-v1.0.0 的 Windows x64 NSIS 安装包将在实机验收和 Authenticode 签名核验完成后通过 GitHub Releases 提供。安装前按发布说明核对 SHA-256 和发布者签名。
+面经宝是免费的 MIT 开源个人项目，仅支持 Windows x64。v1.0.0 通过 GitHub Releases 提供未签名的 NSIS 安装包。安装前请核对发布页提供的 `SHA256SUMS.txt`。Windows 可能显示未知发布者或 SmartScreen 警告，Smart App Control 或其他应用控制策略可能阻止安装或运行。[Microsoft Defender SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
 
 安装不需要 Node、npm、Docker 或 `.env`。全机安装需要管理员批准，应用日常运行使用当前 Windows 用户账户。
 
@@ -92,7 +92,7 @@ cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-ta
 npm run build:tauri --workspace=@mianjingbao/desktop -- --target x86_64-pc-windows-msvc --bundles nsis --no-sign --ci -- --locked
 ```
 
-安装包位于 `apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`。GitHub Actions 的手动构建记录内部验证包的哈希。正式发行使用签名并完成实机安装验收的 Windows 安装包。
+安装包位于 `apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`。GitHub Actions 的手动构建记录内部验证包的哈希。正式发行使用完成实机安装验收的 Windows 安装包，发布页会提供 SHA-256 校验清单和签名状态。
 
 ### 维护旧版 Electron 和 Next.js
 
@@ -121,7 +121,7 @@ npm run verify:win   # typecheck + lint + test + Prisma validate + Windows 打�
 
 ## 当前验证状态
 
-- **Windows x64**：已完成原生业务回归和 NSIS 解包比对。正式发行还需以签名后的安装包完成安装生命周期验收。
+- **Windows x64**：正式发行需以公开下载的同一安装包通过原生安装、升级和资料库保留验收。
 - **真实模型**：仓库内验证以本机模拟服务和流程测试为主；真实厂商连通性需要你自己的凭证逐家实测，不能由模拟服务替代。
 - **许可证**：项目采用 [MIT 许可证](LICENSE)，版权署名为 kmld1。第三方组件声明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
