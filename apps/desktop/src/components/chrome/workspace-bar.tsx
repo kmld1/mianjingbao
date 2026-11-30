@@ -42,7 +42,7 @@ export function WorkspaceBar({
   const { t } = useI18n();
 
   return (
-    <div className="mjb-chrome" data-tauri-drag-region>
+    <header className="mjb-chrome" data-tauri-drag-region>
       <div className="mjb-chrome-sidebar" data-tauri-drag-region>
         <button
           type="button"
@@ -93,6 +93,6 @@ export function WorkspaceBar({
           </button>
         </div>
       </div>
-    </div>
+    </header>
   );
 }

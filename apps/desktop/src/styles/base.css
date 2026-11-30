@@ -4,8 +4,7 @@
  *
  * 结构（DESIGN_SYSTEM §5.2 / §11）：
  *  - 唯一列宽来源 `--mjb-active-sidebar-width`；
- *  - 主内容用 padding-inline-start 参与布局，不用 z-index 覆盖；
- *  - 标题栏下方不加贯穿全宽的装饰边线；
+ *  - 工作区栏、侧栏、主文档共用网格；
  *  - 平台安全区只来自 tokens.css 的 CSS 变量。
  */
 
@@ -52,10 +51,10 @@ button {
 .mjb-shell {
   --mjb-active-sidebar-width: var(--mjb-sidebar-width);
 
-  display: flex;
-  min-height: 100%;
-  padding-top: var(--mjb-chrome-height);
-  padding-inline-start: var(--mjb-active-sidebar-width);
+  display: grid;
+  grid-template-columns: var(--mjb-active-sidebar-width) minmax(0, 1fr);
+  grid-template-rows: var(--mjb-chrome-height) minmax(0, 1fr);
+  height: 100%;
 }
 
 .mjb-shell[data-collapsed="true"] {
@@ -65,11 +64,11 @@ button {
 /* ------------------------------------------------------------ 工作区栏 */
 
 .mjb-chrome {
-  position: fixed;
-  inset: 0 0 auto;
+  grid-column: 1 / -1;
+  position: relative;
   z-index: var(--mjb-z-chrome);
   display: flex;
-  height: var(--mjb-chrome-height);
+  min-width: 0;
   user-select: none;
   font-size: 12px;
 }
@@ -96,8 +95,9 @@ button {
   gap: var(--mjb-space-2);
   flex: 1;
   min-width: 0;
-  padding-inline-end: calc(var(--mjb-space-2) + var(--mjb-chrome-controls-inset));
-  background: var(--mjb-background);
+  padding-inline: var(--mjb-space-2) calc(var(--mjb-space-3) + var(--mjb-chrome-controls-inset));
+  border-block-end: 1px solid var(--mjb-border);
+  background: var(--mjb-muted);
 }
 
 .mjb-chrome-brand {
@@ -146,12 +146,10 @@ button {
 /* ---------------------------------------------------------------- 侧栏 */
 
 .mjb-sidebar {
-  position: fixed;
-  inset: var(--mjb-chrome-height) auto 0 0;
-  z-index: var(--mjb-z-sidebar);
   display: flex;
   flex-direction: column;
-  width: var(--mjb-active-sidebar-width);
+  min-height: 0;
+  overflow-y: auto;
   background: var(--mjb-sidebar);
   color: var(--mjb-sidebar-foreground);
   border-inline-end: 1px solid var(--mjb-sidebar-border);
@@ -160,17 +158,16 @@ button {
 .mjb-nav {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: var(--mjb-space-4) 10px var(--mjb-space-3);
-  overflow-y: auto;
+  gap: var(--mjb-space-1);
+  padding: var(--mjb-space-3) var(--mjb-space-2);
 }
 
 .mjb-nav-link {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 38px;
-  padding: 6px 10px;
+  min-height: var(--mjb-control-height);
+  padding: var(--mjb-space-1) var(--mjb-space-2);
   border: 1px solid transparent;
   border-radius: var(--mjb-radius-nav);
   color: var(--mjb-muted-foreground);
@@ -178,15 +175,19 @@ button {
 }
 
 .mjb-nav-link:hover {
-  background: var(--mjb-muted);
+  background: var(--mjb-hover-overlay);
   color: var(--mjb-foreground);
 }
 
 .mjb-nav-link[aria-current="page"] {
   background: var(--mjb-sidebar-accent);
-  border-color: var(--mjb-sidebar-border);
+  border-inline-start-color: var(--mjb-primary);
   color: var(--mjb-primary);
   font-weight: 600;
+}
+
+.mjb-nav-link svg {
+  flex: none;
 }
 
 .mjb-sidebar[data-collapsed="true"] .mjb-nav-link {
@@ -200,15 +201,17 @@ button {
 
 .mjb-sidebar-utilities {
   margin-top: auto;
-  padding: var(--mjb-space-2) 10px var(--mjb-space-3);
+  padding: var(--mjb-space-2) var(--mjb-space-2) var(--mjb-space-3);
   border-top: 1px solid var(--mjb-sidebar-border);
 }
 
 /* ---------------------------------------------------------------- 页面 */
 
 .mjb-main {
-  flex: 1;
   min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
 }
 
 .mjb-layout-error {
@@ -224,11 +227,25 @@ button {
 
 .mjb-page-heading {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--mjb-space-4) var(--mjb-space-6);
+  gap: var(--mjb-space-3) var(--mjb-space-6);
   margin-bottom: var(--mjb-heading-gap);
+}
+
+.mjb-page-heading-title {
+  flex: 1 1 24ch;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mjb-page-heading-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--mjb-space-2);
+  min-width: 0;
 }
 
 .mjb-page-heading h1 {
@@ -257,6 +274,10 @@ button {
   font-size: 16px;
   font-weight: 600;
   line-height: 1.5;
+}
+
+.mjb-main :where(h2, h3, p, dd, td) {
+  overflow-wrap: anywhere;
 }
 
 .mjb-note {

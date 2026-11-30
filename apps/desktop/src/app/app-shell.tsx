@@ -17,11 +17,6 @@ interface MenuAnchor {
   y: number;
 }
 
-/**
- * 应用外壳：40px 工作区栏 + 固定侧栏 + 内容区。
- * 只有一个列宽来源（展开 216 / 收起 64）；主内容以 padding 参与布局，
- * 不用固定侧栏覆盖正文再提高 z-index。
- */
 export function AppShell() {
   const { t } = useI18n();
   const controller = useWorkspaceController();
@@ -227,6 +222,7 @@ export function AppShell() {
     actions.push(
       { id: "settings", label: t("nav.settings"), group: "pages", run: () => controller.goSection("settings") },
       { id: "library", label: t("nav.library"), group: "pages", run: () => controller.goSection("library") },
+      { id: "audit", label: t("nav.audit"), group: "pages", run: () => controller.goSection("audit") },
       { id: "mission", label: t("nav.mission"), group: "pages", run: () => controller.goSection("mission") },
       { id: "about", label: t("nav.about"), group: "pages", run: () => controller.goSection("about") },
       { id: "prep", label: t("nav.rolePreparation"), group: "pages", run: () => controller.goSection("preparation") },
@@ -234,6 +230,7 @@ export function AppShell() {
       { id: "interview", label: t("nav.mockInterview"), group: "pages", run: () => controller.goSection("interview") },
       { id: "training", label: t("nav.trainingCenter"), group: "pages", run: () => controller.goSection("training") },
       { id: "growth", label: t("nav.growth"), group: "pages", run: () => controller.goSection("growth") },
+      { id: "gap", label: t("business.gapTitle"), group: "pages", run: () => controller.goSection("gap") },
       { id: "activity", label: t("insights.activityTitle"), group: "pages", run: () => controller.goSection("activity") },
       { id: "achievements", label: t("insights.progressTitle"), group: "pages", run: () => controller.goSection("achievements") },
       { id: "history", label: t("nav.history"), group: "pages", run: () => controller.goSection("history") },

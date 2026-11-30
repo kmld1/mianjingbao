@@ -631,6 +631,7 @@
     "historyEmpty": "No practice records yet.",
     "workbenchRecent": "Recent records",
     "workbenchCounts": "Library overview",
+    "workbenchRuntime": "Runtime status",
     "countResumes": "Resumes",
     "countJds": "JDs",
     "countAnalyses": "Analyses",

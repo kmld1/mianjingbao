@@ -16,10 +16,17 @@ describe("tab-policy", () => {
     expect(classifyPath("/dashboard")).toEqual({ type: "home" });
   });
 
-  it("七个 Section Landing 不产生对象标签", () => {
+  it("工作区页面不产生对象标签", () => {
     for (const key of SECTION_KEYS) {
       expect(classifyPath(SECTION_PATHS[key]), key).toEqual({ type: "section", key });
     }
+  });
+
+  it("分类审计和岗位差距页面并保留各自的恢复路径", () => {
+    expect(classifyPath("/audit")).toEqual({ type: "section", key: "audit" });
+    expect(classifyPath("/growth/gap")).toEqual({ type: "section", key: "gap" });
+    expect(pathForSection("audit")).toBe("/audit");
+    expect(pathForSection("gap")).toBe("/growth/gap");
   });
 
   it("对象路由在 Section 之后匹配，不会把 /analysis 当成对象", () => {

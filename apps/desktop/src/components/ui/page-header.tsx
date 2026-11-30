@@ -6,15 +6,14 @@ export interface PageHeaderProps {
   actions?: ReactNode;
 }
 
-/** 页面唯一页头：24px 标题 / 13px 说明 / 右侧操作。窄窗自动换行。 */
 export function PageHeader({ title, description, actions }: PageHeaderProps) {
   return (
     <header className="mjb-page-heading">
-      <div>
+      <div className="mjb-page-heading-title">
         <h1>{title}</h1>
         {description && <p>{description}</p>}
       </div>
-      {actions && <div className="mjb-chrome-actions">{actions}</div>}
+      {actions && <div className="mjb-page-heading-actions">{actions}</div>}
     </header>
   );
 }

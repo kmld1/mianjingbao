@@ -141,10 +141,12 @@ pub enum SectionKey {
     Interview,
     Training,
     Growth,
+    Gap,
     Activity,
     Achievements,
     History,
     Library,
+    Audit,
     Settings,
 }
 
@@ -158,10 +160,12 @@ impl SectionKey {
             Self::Interview => "interview",
             Self::Training => "training",
             Self::Growth => "growth",
+            Self::Gap => "gap",
             Self::Activity => "activity",
             Self::Achievements => "achievements",
             Self::History => "history",
             Self::Library => "library",
+            Self::Audit => "audit",
             Self::Settings => "settings",
         }
     }
@@ -175,10 +179,12 @@ impl SectionKey {
             "interview" => Self::Interview,
             "training" => Self::Training,
             "growth" => Self::Growth,
+            "gap" => Self::Gap,
             "activity" => Self::Activity,
             "achievements" => Self::Achievements,
             "history" => Self::History,
             "library" => Self::Library,
+            "audit" => Self::Audit,
             "settings" => Self::Settings,
             _ => return None,
         })

@@ -600,8 +600,8 @@
 
 .mjb-tabstrip {
   display: flex;
-  align-items: flex-end;
-  gap: 2px;
+  align-items: center;
+  gap: var(--mjb-space-1);
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -614,12 +614,11 @@
   flex: 0 1 auto;
   min-width: var(--mjb-tab-min-width);
   max-width: var(--mjb-tab-max-width);
-  height: 32px;
+  height: var(--mjb-control-height-sm);
   margin-bottom: 0;
   padding: 0 var(--mjb-space-1) 0 var(--mjb-space-3);
   border: 1px solid transparent;
-  border-bottom-color: var(--mjb-border);
-  border-radius: var(--mjb-radius-control) var(--mjb-radius-control) 0 0;
+  border-radius: var(--mjb-radius-control);
   background: transparent;
   color: var(--mjb-muted-foreground);
   font-size: 12px;
@@ -632,12 +631,14 @@
 }
 
 .mjb-tab[aria-selected="true"] {
-  height: var(--mjb-chrome-height);
   border-color: var(--mjb-border);
-  border-bottom-color: var(--mjb-background);
   background: var(--mjb-background);
   color: var(--mjb-foreground);
   font-weight: 600;
+}
+
+.mjb-tab:focus-visible {
+  outline-offset: -2px;
 }
 
 .mjb-tab-label {

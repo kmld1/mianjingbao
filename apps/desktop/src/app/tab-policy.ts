@@ -24,10 +24,12 @@ export const SECTION_PATHS: Record<SectionKey, string> = {
   interview: "/mock-interview",
   training: "/training-center",
   growth: "/growth",
+  gap: "/growth/gap",
   activity: "/growth/activity",
   achievements: "/growth/achievements",
   history: "/history",
   library: "/library",
+  audit: "/audit",
   settings: "/settings",
 };
 

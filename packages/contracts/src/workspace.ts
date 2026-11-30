@@ -34,10 +34,12 @@ export const SECTION_KEYS = [
   "interview",
   "training",
   "growth",
+  "gap",
   "activity",
   "achievements",
   "history",
   "library",
+  "audit",
   "settings",
 ] as const;
 

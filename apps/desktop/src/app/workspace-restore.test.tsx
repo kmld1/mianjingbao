@@ -155,6 +155,8 @@ vi.mock("@/services/ipc", async (importOriginal) => {
         },
       },
       history: { list: async () => [] },
+      mission: { ...actual.businessIpc.mission, today: async () => null },
+      career: { ...actual.businessIpc.career, dailySuggestion: async () => null },
       resumes: { ...actual.businessIpc.resumes, list: async () => [] },
       jobDescriptions: { ...actual.businessIpc.jobDescriptions, list: async () => [] },
       analyses: { ...actual.businessIpc.analyses, list: async () => [] },
