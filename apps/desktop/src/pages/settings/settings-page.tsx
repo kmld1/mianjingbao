@@ -95,7 +95,7 @@ export function SettingsPage() {
   }, [health.data, info.data]);
 
   return (
-    <div className="mjb-page">
+    <div className="mjb-page mjb-settings-page">
       <PageHeader
         title={t("pages.settings.title")}
         description={t("pages.settings.description")}
@@ -167,7 +167,7 @@ export function SettingsPage() {
         </SettingsRow>
       </SettingsSection>
 
-      <SettingsSection title={t("business.settingsAiTitle")} description={t("business.settingsAiDescription")}>
+      <SettingsSection id="models" title={t("business.settingsAiTitle")} description={t("business.settingsAiDescription")}>
         <ModelSettings />
       </SettingsSection>
 

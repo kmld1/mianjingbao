@@ -1,9 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Check, Circle, Minus } from "lucide-react";
+import { Activity, ArrowRight, Check, Circle, Clock3, Database, Lightbulb, ListTodo, Minus } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "@/components/ui/page-header";
 import { MetadataList } from "@/components/ui/metadata-list";
 import { EmptyState } from "@/components/ui/empty-state";
+import { DataTable } from "@/components/ui/data-table";
+import { LoadingState } from "@/components/ui/loading-state";
+import { ModelSetupNotice } from "@/components/business/model-source-field";
 import { localizedError, useI18n } from "@/i18n";
 import { businessIpc, ipc, isTauri } from "@/services/ipc";
 import "./workbench-page.css";
@@ -20,6 +23,7 @@ export function WorkbenchPage() {
   const native = isTauri();
   const health = useQuery({ queryKey: ["health"], queryFn: () => ipc.health(), enabled: native });
   const info = useQuery({ queryKey: ["app-info"], queryFn: () => ipc.appInfo(), enabled: native });
+  const ai = useQuery({ queryKey: ["workbench-ai"], queryFn: () => businessIpc.ai.settings(), enabled: native });
   const library = useQuery({
     queryKey: ["library-status"],
     queryFn: () => businessIpc.library.status(),
@@ -42,6 +46,7 @@ export function WorkbenchPage() {
   });
   const counts = library.data?.counts;
   const today = mission.data;
+  const model = ai.data?.providers.find((provider) => provider.providerId === ai.data?.activeProvider);
 
   return (
     <div className="mjb-page mjb-workbench">
@@ -66,14 +71,14 @@ export function WorkbenchPage() {
             <div className="mjb-workbench-document">
               <section aria-labelledby="workbench-mission">
                 <div className="mjb-workbench-section-heading">
-                  <h2 id="workbench-mission">{t("nav.mission")}</h2>
+                  <h2 id="workbench-mission"><ListTodo />{t("nav.mission")}</h2>
                   <Link className="mjb-ui-button" data-variant="link" data-size="sm" to="/mission">
                     {today ? t("business.missionView") : t("business.missionGenerate")}
                     <ArrowRight size={14} aria-hidden />
                   </Link>
                 </div>
                 {mission.isLoading ? (
-                  <p className="mjb-workbench-status" aria-busy="true">{t("common.loading")}</p>
+                  <LoadingState />
                 ) : mission.isError ? (
                   <p className="mjb-note" data-tone="danger" role="alert">
                     {localizedError(mission.error, t("business.loadFailed"))}
@@ -102,48 +107,43 @@ export function WorkbenchPage() {
                     </ul>
                   </>
                 ) : (
-                  <p className="mjb-workbench-status">{t("business.missionEmptyDescription")}</p>
+                  <p className="mjb-workbench-empty">{t("business.missionEmptyDescription")}</p>
                 )}
               </section>
 
               <section aria-labelledby="workbench-recent">
                 <div className="mjb-workbench-section-heading">
-                  <h2 id="workbench-recent">{t("business.workbenchRecent")}</h2>
+                  <h2 id="workbench-recent"><Clock3 />{t("business.workbenchRecent")}</h2>
                   <Link className="mjb-ui-button" data-variant="link" data-size="sm" to="/history">
                     {t("nav.history")}
                     <ArrowRight size={14} aria-hidden />
                   </Link>
                 </div>
                 {history.isLoading ? (
-                  <p className="mjb-workbench-status" aria-busy="true">{t("common.loading")}</p>
+                  <LoadingState />
                 ) : history.isError ? (
                   <p className="mjb-note" data-tone="danger" role="alert">
                     {localizedError(history.error, t("business.loadFailed"))}
                   </p>
                 ) : history.data?.length ? (
-                  <ul className="mjb-workbench-rows">
-                    {history.data.map((record) => {
-                      const typeLabel = Object.hasOwn(recordLabels, record.recordType) ? recordLabels[record.recordType] : undefined;
-                      return (
-                        <li className="mjb-workbench-record" key={record.id}>
-                        <div>
-                          {record.analysisId ? (
-                            <Link className="mjb-workbench-record-link" to={`/analysis/${record.analysisId}`}>
-                              {record.title}
-                            </Link>
-                          ) : <strong>{record.title}</strong>}
-                          <p>
-                            {typeLabel ? t(typeLabel) : record.recordType}
-                            <time dateTime={record.createdAt}>{new Date(record.createdAt).toLocaleString(locale)}</time>
-                          </p>
-                        </div>
-                        <span className="mjb-workbench-score">{record.score} / 100</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  <DataTable caption={t("business.workbenchRecent")} rows={history.data} getRowKey={(record) => record.id}
+                    columns={[
+                      { key: "title", header: t("business.title"), render: (record) => <>
+                        {record.analysisId
+                          ? <Link className="mjb-workbench-record-link" to={`/analysis/${record.analysisId}`}>{record.title}</Link>
+                          : <strong>{record.title}</strong>}
+                        <p className="mjb-business-muted">
+                          {Object.hasOwn(recordLabels, record.recordType) ? t(recordLabels[record.recordType]) : record.recordType}
+                        </p>
+                      </> },
+                      { key: "time", header: t("audit.time"), render: (record) =>
+                        <time dateTime={record.createdAt}>{new Date(record.createdAt).toLocaleDateString(locale)}</time> },
+                      { key: "score", header: t("table.score"), render: (record) =>
+                        <span className="mjb-number">{record.score} / 100</span> },
+                    ]}
+                  />
                 ) : (
-                  <p className="mjb-workbench-status">{t("business.historyEmpty")}</p>
+                  <p className="mjb-workbench-empty">{t("business.historyEmpty")}</p>
                 )}
               </section>
             </div>
@@ -151,10 +151,10 @@ export function WorkbenchPage() {
             <aside className="mjb-workbench-reference">
               <section aria-labelledby="workbench-coach">
                 <div className="mjb-workbench-section-heading">
-                  <h2 id="workbench-coach">{t("business.dailyCoachTitle")}</h2>
+                  <h2 id="workbench-coach"><Lightbulb />{t("business.dailyCoachTitle")}</h2>
                 </div>
                 {suggestion.isLoading ? (
-                  <p className="mjb-workbench-status" aria-busy="true">{t("common.loading")}</p>
+                  <LoadingState />
                 ) : suggestion.isError ? (
                   <p className="mjb-note" data-tone="danger" role="alert">
                     {localizedError(suggestion.error, t("business.loadFailed"))}
@@ -172,23 +172,23 @@ export function WorkbenchPage() {
 
               <section aria-labelledby="workbench-counts">
                 <div className="mjb-workbench-section-heading">
-                  <h2 id="workbench-counts">{t("business.workbenchCounts")}</h2>
+                  <h2 id="workbench-counts"><Database />{t("business.workbenchCounts")}</h2>
                   <Link className="mjb-ui-button" data-variant="link" data-size="sm" to="/library">
                     {t("nav.library")}
                     <ArrowRight size={14} aria-hidden />
                   </Link>
                 </div>
                 {library.isLoading ? (
-                  <p className="mjb-workbench-status" aria-busy="true">{t("common.loading")}</p>
+                  <LoadingState />
                 ) : counts ? (
-                  <MetadataList items={[
+                  <dl className="mjb-workbench-counts">{[
                     { label: t("business.countResumes"), value: String(counts.resumes) },
                     { label: t("business.countJds"), value: String(counts.jobDescriptions) },
                     { label: t("business.countAnalyses"), value: String(counts.analyses) },
                     { label: t("business.countInterviews"), value: String(counts.interviews) },
                     { label: t("business.countTraining"), value: String(counts.trainingTasks) },
                     { label: t("business.countReports"), value: String(counts.reports) },
-                  ]} />
+                  ].map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
                 ) : (
                   <p className="mjb-note" data-tone="danger" role="alert">
                     {localizedError(library.error, t("business.loadFailed"))}
@@ -196,10 +196,12 @@ export function WorkbenchPage() {
                 )}
               </section>
 
-              <details className="mjb-workbench-runtime">
-                <summary>{t("business.workbenchRuntime")}</summary>
+              <details className="mjb-workbench-runtime" open>
+                <summary><Activity size={15} aria-hidden />{t("business.workbenchRuntime")}</summary>
+                {ai.data?.providers.length === 0 && <ModelSetupNotice />}
                 <MetadataList items={[
                   { label: t("settings.appVersion"), value: info.data?.version ?? (info.isError ? t("business.loadFailed") : t("common.loading")), mono: true },
+                  ...(model ? [{ label: t("business.selectProvider"), value: `${model.providerId} · ${model.model}` }] : []),
                   {
                     label: t("settings.platform"),
                     value: info.data ? `${info.data.platform} ${info.data.arch}` : info.isError ? t("business.loadFailed") : t("common.loading"),

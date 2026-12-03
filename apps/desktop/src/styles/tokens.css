@@ -10,15 +10,17 @@
 
 :root {
   /* 布局 */
-  --mjb-page-width: 1180px;
-  --mjb-page-gutter: 32px;
-  --mjb-page-top: 28px;
-  --mjb-heading-size: 24px;
-  --mjb-heading-gap: 26px;
-  --mjb-sidebar-width: 216px;
-  --mjb-sidebar-collapsed: 64px;
+  --mjb-page-width: 1280px;
+  --mjb-page-gutter: clamp(18px, 2.5vw, 32px);
+  --mjb-page-top: 24px;
+  --mjb-heading-size: 26px;
+  --mjb-heading-gap: 18px;
+  --mjb-sidebar-width: 188px;
+  --mjb-sidebar-collapsed: 52px;
   --mjb-titlebar-height: 40px;
-  --mjb-chrome-height: 40px;
+  --mjb-chrome-height: 44px;
+  --mjb-form-width: 760px;
+  --mjb-measure: 70ch;
 
   /* 间距尺度 */
   --mjb-space-1: 4px;
@@ -33,7 +35,7 @@
   --mjb-control-height: 32px;
   --mjb-control-height-sm: 28px;
   --mjb-control-height-lg: 36px;
-  --mjb-settings-row-height: 48px;
+  --mjb-settings-row-height: 42px;
   --mjb-tab-min-width: 120px;
   --mjb-tab-max-width: 220px;
 
@@ -66,22 +68,25 @@
 
   color-scheme: light;
   --mjb-background: #f8f7f4;
-  --mjb-foreground: #252b27;
-  --mjb-card: #ffffff;
-  --mjb-muted: #eeede8;
+  --mjb-foreground: #242d27;
+  --mjb-card: #fffefa;
+  --mjb-muted: #edeee7;
   --mjb-muted-foreground: #5e665f;
-  --mjb-border: #dcded5;
+  --mjb-border: #d9ddd4;
   --mjb-input: #cdd1c8;
   --mjb-primary: #315f4c;
   --mjb-primary-foreground: #ffffff;
-  --mjb-sidebar: #efeee9;
+  --mjb-sidebar: #efeee8;
   --mjb-sidebar-foreground: #252b27;
-  --mjb-sidebar-accent: #e8eee8;
+  --mjb-sidebar-accent: #dce9df;
   --mjb-sidebar-border: #dcded5;
   --mjb-focus-ring: rgb(49 95 76 / 0.3);
-  --mjb-success: #10b981;
-  --mjb-warning: #f59e0b;
-  --mjb-danger: #ef4444;
+  --mjb-success: #24744e;
+  --mjb-warning: #89510c;
+  --mjb-danger: #b43838;
+  --mjb-window-close: #b42329;
+  --mjb-window-close-foreground: #fff;
+  --mjb-header-surface: #f1f2eb;
   --mjb-hover-overlay: rgb(49 95 76 / 0.04);
   --mjb-pressed-overlay: rgb(49 95 76 / 0.08);
 
@@ -127,6 +132,7 @@
   --mjb-success: #34d399;
   --mjb-warning: #fbbf24;
   --mjb-danger: #f87171;
+  --mjb-header-surface: #222923;
   --mjb-hover-overlay: rgb(163 202 179 / 0.06);
   --mjb-pressed-overlay: rgb(163 202 179 / 0.1);
 

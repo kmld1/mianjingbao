@@ -26,6 +26,7 @@ export function DataTable<T>({
   const { t } = useOptionalI18n();
   const empty = emptyMessage ?? t("common.noData");
   return (
+    <div className="mjb-ui-table-frame">
     <table className="mjb-ui-table">
       <caption className="mjb-ui-visually-hidden">{caption}</caption>
       <thead>
@@ -40,18 +41,19 @@ export function DataTable<T>({
       <tbody>
         {rows.length === 0 ? (
           <tr>
-            <td colSpan={columns.length}>{empty}</td>
+            <td colSpan={columns.length} data-empty>{empty}</td>
           </tr>
         ) : (
           rows.map((row) => (
             <tr key={getRowKey(row)}>
               {columns.map((column) => (
-                <td key={column.key}>{column.render(row)}</td>
+                <td key={column.key} data-column={column.key}>{column.render(row)}</td>
               ))}
             </tr>
           ))
         )}
       </tbody>
     </table>
+    </div>
   );
 }

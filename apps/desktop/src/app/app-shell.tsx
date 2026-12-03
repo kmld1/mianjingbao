@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Outlet } from "react-router-dom";
+import { Outlet, useLocation } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
 import { useI18n } from "@/i18n";
 import { Sidebar } from "@/components/layout/sidebar";
@@ -20,6 +20,8 @@ interface MenuAnchor {
 export function AppShell() {
   const { t } = useI18n();
   const controller = useWorkspaceController();
+  const { pathname, hash } = useLocation();
+  const contentRef = useRef<HTMLElement>(null);
   const { session, draftBlock, cancelDraftBlock } = controller;
 
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -33,6 +35,14 @@ export function AppShell() {
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
+
+  useEffect(() => {
+    if (pathname === "/settings" && hash === "#models") {
+      document.getElementById("models")?.scrollIntoView?.({ block: "start" });
+    } else {
+      if (contentRef.current) contentRef.current.scrollTop = 0;
+    }
+  }, [pathname, hash]);
 
   /* ------------------------------------------------------------ 平台标记 */
 
@@ -267,7 +277,7 @@ export function AppShell() {
         onOpenPinMenu={(x, y) => setPinMenu({ x, y })}
       />
       <Sidebar collapsed={controller.collapsed} />
-      <main className="mjb-main" id="workspace-content" inert={controller.closing}>
+      <main ref={contentRef} className="mjb-main" id="workspace-content" inert={controller.closing}>
         {session.activeView.type === "tab" && (
           <span className="mjb-ui-visually-hidden" role="status">
             {t("chrome.openTab")}

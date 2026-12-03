@@ -332,7 +332,7 @@ describe("启动恢复：activeView → 路由", () => {
 
     await waitFor(() => expect(appRouter.state.location.pathname).toBe("/report/owner-accept-3"));
     const tabs = within(tablist).getAllByRole("tab");
-    expect(tabs.map((tab) => tab.textContent)).toEqual([
+    expect(tabs.map((tab) => tab.getAttribute("aria-label") ?? tab.textContent)).toEqual([
       "工作台",
       "简历 A（验收）×",
       "职位描述 B（验收）×",

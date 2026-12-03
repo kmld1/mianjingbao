@@ -6,7 +6,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { List } from "@/components/ui/list";
+import { DataTable } from "@/components/ui/data-table";
 import { localizedError, useI18n } from "@/i18n";
 import {
   businessIpc,
@@ -256,36 +256,23 @@ export function LibraryPage() {
               </div>
             )}
             {libraryView && libraryView.libraries.length > 0 ? (
-              <List
-                label={t("business.libraryList")}
-                items={libraryView.libraries.map((library) => ({
-                  id: library.id,
-                  content: (
-                    <div className="mjb-business-row">
-                      <div className="mjb-business-main">
-                        <strong>{library.name}</strong>
-                        {library.active && (
-                          <span className="mjb-business-muted"> · {t("business.libraryActive")}</span>
-                        )}
-                        {!library.available && (
-                          <span className="mjb-business-muted"> · {t("business.libraryUnavailable")}</span>
-                        )}
-                        <p className="mjb-business-muted">{library.path}</p>
-                      </div>
-                      <div className="mjb-business-actions">
+              <DataTable caption={t("business.libraryList")} rows={libraryView.libraries} getRowKey={(library) => library.id}
+                columns={[
+                  { key: "name", header: t("business.libraryName"), render: (library) => <strong>{library.name}</strong> },
+                  { key: "path", header: t("business.libraryPath"), render: (library) => <code>{library.path}</code> },
+                  { key: "status", header: t("insights.status"), render: (library) => library.active
+                    ? <strong className="mjb-ui-inline-status" data-tone="success">{t("business.libraryActive")}</strong>
+                    : library.available ? "—" : <span className="mjb-ui-inline-status" data-tone="warning">{t("business.libraryUnavailable")}</span> },
+                  { key: "actions", header: t("table.actions"), render: (library) => !library.active && (
                         <Button
                           size="sm"
-                          disabled={library.active || !library.available || libraryBusy}
+                          disabled={!library.available || libraryBusy}
                           onClick={() => void switchLibrary(library.id)}
                         >
-                          {library.active
-                            ? t("business.libraryActive")
-                            : t("business.librarySwitch")}
+                          {t("business.librarySwitch")}
                         </Button>
-                      </div>
-                    </div>
-                  ),
-                }))}
+                  ) },
+                ]}
               />
             ) : (
               <p className="mjb-business-muted">{t("business.libraryEmpty")}</p>
@@ -296,7 +283,7 @@ export function LibraryPage() {
               <Field label={t("business.libraryName")}>
                 <Input value={libraryName} onChange={(event) => setLibraryName(event.target.value)} />
               </Field>
-              <Field label={t("business.libraryPath")}>
+              <Field label={t("business.libraryPath")} wide>
                 <Input value={libraryPath} onChange={(event) => setLibraryPath(event.target.value)} />
               </Field>
               <label>

@@ -21,7 +21,7 @@ export function ErrorFeedback({
 }: ErrorFeedbackProps) {
   const { t } = useOptionalI18n();
   return (
-    <div className="mjb-ui-empty" role="alert">
+    <div className="mjb-ui-empty" data-tone="danger" role="alert">
       <h2 className="mjb-ui-empty-title">{title}</h2>
       <p className="mjb-ui-empty-description">{message}</p>
       {children}

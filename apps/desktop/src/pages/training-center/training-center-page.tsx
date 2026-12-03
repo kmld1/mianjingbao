@@ -11,6 +11,7 @@ import { Sheet } from "@/components/ui/sheet";
 import { ReportView } from "@/components/ui/report-view";
 import { VoiceInput, VoiceOutput } from "@/components/voice/voice-controls";
 import { RoleTaskResultView } from "@/components/business/role-task-result";
+import { ModelSetupNotice, ModelSourceField } from "@/components/business/model-source-field";
 import { localizedError, useI18n } from "@/i18n";
 import { difficultyLabel, levelLabel, skillLabel, statusLabel } from "@/i18n/labels";
 import {
@@ -327,16 +328,7 @@ export function TrainingCenterPage() {
                   ]}
                 />
               </Field>
-              <Field label={t("business.selectProvider")}>
-                <Select
-                  value={providerId}
-                  onChange={(event) => setProviderId(event.target.value)}
-                  options={providers.map((provider) => ({
-                    value: provider.providerId,
-                    label: `${provider.providerId} · ${provider.model}`,
-                  }))}
-                />
-              </Field>
+              <ModelSourceField value={providerId} onChange={setProviderId} providers={providers} />
               <div className="mjb-business-toolbar">
                 <Button variant="primary" loading={status === "saving"} onClick={() => void create()}>
                   {t("business.newTraining")}
@@ -456,7 +448,7 @@ export function TrainingCenterPage() {
                         : t("business.submitTraining")}
                     </Button>
                   </div>
-                  {!providerId && <p className="mjb-note" data-tone="warning">{t("business.noProvider")}</p>}
+                  {!providerId && <ModelSetupNotice />}
                 </div>
               )}
               {active.status === "completed" && active.questionKind === "role-task" && (

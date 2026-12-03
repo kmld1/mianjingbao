@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { LayoutGrid } from "lucide-react";
 import type { ActiveView, WorkspaceTab } from "@mianjingbao/contracts";
 import { useI18n } from "@/i18n";
 import { cx } from "@/components/ui/utils";
@@ -9,6 +10,7 @@ const MIN_SLOTS = 2;
 export interface TabStripProps {
   tabs: WorkspaceTab[];
   activeView: ActiveView;
+  context?: string;
   onActivateHome: () => void;
   onActivateTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
@@ -25,6 +27,7 @@ export interface TabStripProps {
 export function TabStrip({
   tabs,
   activeView,
+  context,
   onActivateHome,
   onActivateTab,
   onCloseTab,
@@ -61,6 +64,8 @@ export function TabStrip({
   const visibleCount = showOverflow ? Math.max(1, capacity - 1) : all.length;
   const start = Math.max(0, Math.min(activeIndex, all.length - visibleCount));
   const visible = all.slice(start, start + visibleCount);
+  const focusKey = visible.find((entry) => entry.home ? activeView.type === "home" : entry.key === activeTabId)?.key
+    ?? visible[0]?.key;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const buttons = Array.from(
@@ -97,21 +102,25 @@ export function TabStrip({
           if (entry.home) {
             const selected = activeView.type === "home";
             return (
-              <button
-                key="home"
-                type="button"
-                role="tab"
-                className={cx("mjb-tab")}
-                aria-selected={selected}
-                tabIndex={selected ? 0 : -1}
-                onClick={onActivateHome}
-                onContextMenu={(event: MouseEvent) => {
-                  event.preventDefault();
-                  onContextMenu(null, event.clientX, event.clientY);
-                }}
-              >
-                <span className="mjb-tab-label">{t("tabs.home")}</span>
-              </button>
+              <Fragment key="home">
+                <button
+                  type="button"
+                  role="tab"
+                  className={cx("mjb-tab", "mjb-tab-home")}
+                  aria-label={t("tabs.home")}
+                  title={t("tabs.home")}
+                  aria-selected={selected}
+                  tabIndex={focusKey === entry.key ? 0 : -1}
+                  onClick={onActivateHome}
+                  onContextMenu={(event: MouseEvent) => {
+                    event.preventDefault();
+                    onContextMenu(null, event.clientX, event.clientY);
+                  }}
+                >
+                  <LayoutGrid size={14} strokeWidth={1.65} aria-hidden />
+                </button>
+                {context && <span className="mjb-chrome-location" title={context} aria-hidden data-tauri-drag-region>{context}</span>}
+              </Fragment>
             );
           }
 
@@ -124,7 +133,7 @@ export function TabStrip({
               className="mjb-tab"
               role="tab"
               aria-selected={selected}
-              tabIndex={selected ? 0 : -1}
+              tabIndex={focusKey === entry.key ? 0 : -1}
               title={tab.title}
               draggable
               onDragStart={() => {

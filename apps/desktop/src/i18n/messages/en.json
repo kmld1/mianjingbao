@@ -103,6 +103,13 @@
       "legacy_unknown": "Unknown (legacy)"
     }
   },
+  "table": {
+    "type": "Type",
+    "updatedAt": "Updated",
+    "score": "Score",
+    "actions": "Actions",
+    "open": "Open"
+  },
   "app": {
     "name": "MianJingBao",
     "tagline": "Local AI interview training workspace"
@@ -124,6 +131,11 @@
     "toggleSidebar": "Collapse or expand sidebar"
   },
   "chrome": {
+    "minimizeWindow": "Minimize window",
+    "maximizeWindow": "Maximize window",
+    "restoreWindow": "Restore window",
+    "closeWindow": "Close window",
+    "windowActionFailed": "Window action failed",
     "search": "Search or jump",
     "searchShortcut": "Ctrl K",
     "pin": "Pinned entries",

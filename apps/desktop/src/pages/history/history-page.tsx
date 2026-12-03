@@ -2,11 +2,18 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
+import { DataTable } from "@/components/ui/data-table";
+import { LoadingState } from "@/components/ui/loading-state";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { localizedError, useI18n } from "@/i18n";
 import { businessIpc, isTauri, type HistoryRecord } from "@/services/ipc";
 
 type Filter = "all" | "analysis" | "interview" | "training";
+const recordTypes: Record<string, string> = {
+  analysis: "business.tabAnalysis",
+  interview: "business.interviewTitle",
+  training: "business.trainingTitle",
+};
 
 export function HistoryPage() {
   const { t, locale } = useI18n();
@@ -73,31 +80,30 @@ export function HistoryPage() {
       )}
 
       {loading ? (
-        <p className="mjb-note" aria-busy="true">{t("common.loading")}</p>
+        <LoadingState />
       ) : records.length === 0 ? (
         <EmptyState title={t("business.historyEmpty")} description={t("business.historyDescription")} />
       ) : (
         groups.map(([day, items]) => (
           <section className="mjb-section" key={day} aria-labelledby={`history-${day}`}>
             <h2 id={`history-${day}`} className="mjb-section-title">{day}</h2>
-            <ul className="mjb-ui-list">
-              {items.map((record) => (
-                <li className="mjb-ui-list-item" key={record.id}>
-                  <div>
-                    <strong>{record.title}</strong>
-                    <p className="mjb-business-muted">
-                      {record.recordType} · {new Date(record.createdAt).toLocaleString(locale)} · {record.score} / 100
-                    </p>
-                    {record.summary && <p className="mjb-business-muted">{record.summary}</p>}
-                  </div>
-                  {record.analysisId && (
-                    <Link className="mjb-ui-button" data-variant="secondary" to={`/analysis/${record.analysisId}`}>
-                      {t("business.tabAnalysis")}
-                    </Link>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <DataTable caption={`${t("business.historyTitle")} · ${day}`} rows={items} getRowKey={(record) => record.id}
+              columns={[
+                { key: "title", header: t("business.title"), render: (record) => <>
+                  <strong>{record.title}</strong>
+                  {record.summary && <p className="mjb-business-muted">{record.summary}</p>}
+                </> },
+                { key: "type", header: t("table.type"), render: (record) =>
+                  Object.hasOwn(recordTypes, record.recordType) ? t(recordTypes[record.recordType]) : record.recordType },
+                { key: "time", header: t("audit.time"), render: (record) =>
+                  <time dateTime={record.createdAt}>{new Date(record.createdAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}</time> },
+                { key: "score", header: t("table.score"), render: (record) => <span className="mjb-number">{record.score} / 100</span> },
+                { key: "actions", header: t("table.actions"), render: (record) => record.analysisId &&
+                  <Link className="mjb-ui-button" data-variant="ghost" data-size="sm" to={`/analysis/${record.analysisId}`}>
+                    {t("business.tabAnalysis")}
+                  </Link> },
+              ]}
+            />
           </section>
         ))
       )}

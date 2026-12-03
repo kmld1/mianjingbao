@@ -13,6 +13,7 @@ export interface FieldProps {
   hint?: string;
   error?: string;
   id?: string;
+  wide?: boolean;
   children: ReactNode;
 }
 
@@ -20,7 +21,7 @@ export interface FieldProps {
  * 表单字段容器：label 与控件通过 `htmlFor/id` 关联，错误用 `aria-invalid` +
  * `aria-describedby`，不只靠颜色。
  */
-export function Field({ label, hint, error, id, children }: FieldProps) {
+export function Field({ label, hint, error, id, wide, children }: FieldProps) {
   const generated = useId();
   const controlId = id ?? `field-${generated}`;
   const hintId = hint ? `${controlId}-hint` : undefined;
@@ -28,7 +29,7 @@ export function Field({ label, hint, error, id, children }: FieldProps) {
   const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
 
   return (
-    <div className="mjb-ui-field">
+    <div className="mjb-ui-field" data-wide={wide || undefined}>
       <label className="mjb-ui-field-label" htmlFor={controlId}>
         {label}
       </label>

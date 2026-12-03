@@ -38,7 +38,7 @@ describe("TabStrip", () => {
   it("home 是第一个标签且没有关闭按钮", () => {
     renderStrip();
     const tabs = screen.getAllByRole("tab");
-    expect(tabs[0]).toHaveTextContent("工作台");
+    expect(tabs[0]).toHaveAccessibleName("工作台");
     expect(within(tabs[0]).queryByRole("button")).toBeNull();
   });
 

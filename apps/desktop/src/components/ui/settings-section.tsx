@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { InlineStatus, type InlineStatusKind } from "./inline-status";
 
 export interface SettingsSectionProps {
+  id?: string;
   title: string;
   description?: string;
   status?: InlineStatusKind;
@@ -11,6 +12,7 @@ export interface SettingsSectionProps {
 
 /** 设置分组：标题 + 分组级保存状态 + 1px 顶边；不使用卡片/阴影。 */
 export function SettingsSection({
+  id,
   title,
   description,
   status,
@@ -18,7 +20,7 @@ export function SettingsSection({
   children,
 }: SettingsSectionProps) {
   return (
-    <section className="mjb-ui-settings-section" aria-label={title}>
+    <section id={id} className="mjb-ui-settings-section" aria-label={title}>
       <div className="mjb-ui-settings-section-header">
         <div>
           <h2 className="mjb-ui-settings-section-title">{title}</h2>

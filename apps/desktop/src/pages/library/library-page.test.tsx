@@ -145,7 +145,8 @@ afterEach(cleanup);
 it("lists libraries and switches to an available non-active library", async () => {
   render(<LibraryPage />);
   await screen.findByText("资料库 A");
-  expect(screen.getByRole("button", { name: "business.libraryActive" })).toBeDisabled();
+  expect(screen.getByText("business.libraryActive")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "business.libraryActive" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "business.librarySwitch" }));
   await screen.findByText(/business.librarySwitched/);
   expect(library.switchTo).toHaveBeenCalledWith("lib-a");

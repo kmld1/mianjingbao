@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
+import { DataTable } from "@/components/ui/data-table";
+import { ModelSetupNotice } from "@/components/business/model-source-field";
 import { Input, Select } from "@/components/ui/input";
 import { List } from "@/components/ui/list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -144,7 +146,7 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 export function RolePreparationPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>("resumes");
   const [includeDeleted, setIncludeDeleted] = useState(false);
@@ -649,21 +651,21 @@ ${drill.detail}` : ""}`,
                 <EmptyState
                   title={t("business.emptyResumes")}
                   description={t("business.restoreHint")}
-                  action={<Button variant="primary" onClick={() => openNew("resume")}>{t("business.newResume")}</Button>}
                 />
               ) : (
-                <List
-                  label={t("business.tabResumes")}
-                  items={resumes.map((resume) => ({
-                    id: resume.id,
-                    content: (
-                      <div className="mjb-business-row">
-                        <div className="mjb-business-main">
+                <DataTable caption={t("business.tabResumes")} rows={resumes} getRowKey={(resume) => resume.id}
+                  columns={[
+                    { key: "title", header: t("business.title"), render: (resume) => (
+                        <>
                           <strong>{resume.title}</strong>
-                          {resume.isDefault && <span className="mjb-business-muted"> · {t("business.default")}</span>}
-                          {resume.deletedAt && <span className="mjb-business-muted"> · {t("business.deleted")}</span>}
-                          <p className="mjb-business-muted">{resume.excerpt}</p>
-                        </div>
+                          {resume.excerpt && <p className="mjb-business-muted">{resume.excerpt}</p>}
+                        </>
+                    ) },
+                    { key: "status", header: t("insights.status"), render: (resume) =>
+                      resume.deletedAt ? t("business.deleted") : resume.isDefault ? t("business.default") : "—" },
+                    { key: "updated", header: t("table.updatedAt"), render: (resume) =>
+                      <time dateTime={resume.updatedAt}>{new Date(resume.updatedAt).toLocaleDateString(locale)}</time> },
+                    { key: "actions", header: t("table.actions"), render: (resume) => (
                         <div className="mjb-business-actions">
                           {resume.deletedAt ? (
                             <Button size="sm" onClick={() => void restoreItem("resume", resume.id)}>
@@ -691,9 +693,8 @@ ${drill.detail}` : ""}`,
                             </>
                           )}
                         </div>
-                      </div>
-                    ),
-                  }))}
+                    ) },
+                  ]}
                 />
               )}
             </section>
@@ -713,21 +714,22 @@ ${drill.detail}` : ""}`,
                 <EmptyState
                   title={t("business.emptyJds")}
                   description={t("business.restoreHint")}
-                  action={<Button variant="primary" onClick={() => openNew("jd")}>{t("business.newJd")}</Button>}
                 />
               ) : (
-                <List
-                  label={t("business.tabJds")}
-                  items={jds.map((jd) => ({
-                    id: jd.id,
-                    content: (
-                      <div className="mjb-business-row">
-                        <div className="mjb-business-main">
+                <DataTable caption={t("business.tabJds")} rows={jds} getRowKey={(jd) => jd.id}
+                  columns={[
+                    { key: "title", header: t("business.position"), render: (jd) => (
+                        <>
                           <strong>{jd.company} · {jd.position}</strong>
                           {jd.location && <span className="mjb-business-muted"> · {jd.location}</span>}
-                          {jd.deletedAt && <span className="mjb-business-muted"> · {t("business.deleted")}</span>}
-                          <p className="mjb-business-muted">{jd.excerpt}</p>
-                        </div>
+                          {jd.excerpt && <p className="mjb-business-muted">{jd.excerpt}</p>}
+                        </>
+                    ) },
+                    { key: "status", header: t("insights.status"), render: (jd) =>
+                      jd.deletedAt ? t("business.deleted") : "—" },
+                    { key: "updated", header: t("table.updatedAt"), render: (jd) =>
+                      <time dateTime={jd.updatedAt}>{new Date(jd.updatedAt).toLocaleDateString(locale)}</time> },
+                    { key: "actions", header: t("table.actions"), render: (jd) => (
                         <div className="mjb-business-actions">
                           {jd.deletedAt ? (
                             <Button size="sm" onClick={() => void restoreItem("jd", jd.id)}>
@@ -748,9 +750,8 @@ ${drill.detail}` : ""}`,
                             </>
                           )}
                         </div>
-                      </div>
-                    ),
-                  }))}
+                    ) },
+                  ]}
                 />
               )}
             </section>
@@ -842,7 +843,7 @@ ${drill.detail}` : ""}`,
             <section className="mjb-section" aria-labelledby="analysis-title">
               <h2 id="analysis-title" className="mjb-section-title">{t("business.tabAnalysis")}</h2>
               {providerOptions.length === 0 ? (
-                <p className="mjb-note" data-tone="warning">{t("business.noProvider")}</p>
+                <ModelSetupNotice />
               ) : (
                 <div className="mjb-business-form">
                   <Field label={t("business.selectResume")}>

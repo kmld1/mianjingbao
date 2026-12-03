@@ -1,1 +1,2 @@
 /docker-entrypoint.sh text eol=lf
+/apps/desktop/src-tauri/migrations/*.sql text eol=lf

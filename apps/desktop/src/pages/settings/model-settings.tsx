@@ -175,15 +175,6 @@ export function ModelSettings() {
         <Input value={model} onChange={(event) => setModel(event.target.value)} />
       </Field>
 
-      <label>
-        <input
-          type="checkbox"
-          checked={consent}
-          onChange={(event) => setConsent(event.target.checked)}
-        />{" "}
-        {t("business.cloudConsent")}
-      </label>
-
       <Field label={t("business.apiKey")} hint={hasKey ? t("business.hasKey") : undefined}>
         <Input
           type="password"
@@ -192,6 +183,15 @@ export function ModelSettings() {
           onChange={(event) => setApiKey(event.target.value)}
         />
       </Field>
+
+      <label>
+        <input
+          type="checkbox"
+          checked={consent}
+          onChange={(event) => setConsent(event.target.checked)}
+        />{" "}
+        {t("business.cloudConsent")}
+      </label>
 
       <div className="mjb-business-toolbar">
         <Button variant="primary" onClick={() => void saveProvider()}>{t("business.saveProvider")}</Button>

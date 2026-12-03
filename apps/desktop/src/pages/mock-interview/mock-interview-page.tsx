@@ -5,6 +5,7 @@ import { Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/empty-state";
 import { MetadataList } from "@/components/ui/metadata-list";
+import { ModelSourceField } from "@/components/business/model-source-field";
 import { InlineStatus, type InlineStatusKind } from "@/components/ui/inline-status";
 import { VoiceInput, VoiceOutput } from "@/components/voice/voice-controls";
 import { Sheet } from "@/components/ui/sheet";
@@ -214,16 +215,7 @@ export function MockInterviewPage() {
           <section className="mjb-section" aria-labelledby="interview-new">
             <h2 id="interview-new" className="mjb-section-title">{t("business.newInterview")}</h2>
             <div className="mjb-business-form">
-              <Field label={t("business.selectProvider")}>
-                <Select
-                  value={providerId}
-                  onChange={(event) => setProviderId(event.target.value)}
-                  options={providers.map((provider) => ({
-                    value: provider.providerId,
-                    label: `${provider.providerId} · ${provider.model}`,
-                  }))}
-                />
-              </Field>
+              <ModelSourceField value={providerId} onChange={setProviderId} providers={providers} />
               <Field label={t("business.targetRole")}>
                 <Input value={targetRole} onChange={(event) => setTargetRole(event.target.value)} />
               </Field>
@@ -265,7 +257,7 @@ export function MockInterviewPage() {
                 />
               </Field>
               <div className="mjb-business-toolbar">
-                <Button variant="primary" loading={status === "saving"} onClick={() => void create()}>
+                <Button variant="primary" disabled={!providerId} loading={status === "saving"} onClick={() => void create()}>
                   {t("business.newInterview")}
                 </Button>
                 {status !== "idle" && <InlineStatus status={status} />}

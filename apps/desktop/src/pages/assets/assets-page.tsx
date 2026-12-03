@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/ui/page-header";
+import { ModelSetupNotice } from "@/components/business/model-source-field";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
@@ -427,7 +428,7 @@ export function AssetsPage() {
       />
 
       <div className="mjb-business-toolbar">
-        <Field label={t("business.selectProvider")}>
+        {settings?.providers.length === 0 ? <ModelSetupNotice /> : <Field label={t("business.selectProvider")}>
           <Select
             value={providerId}
             onChange={(event) => setProviderId(event.target.value)}
@@ -439,7 +440,7 @@ export function AssetsPage() {
               })),
             ]}
           />
-        </Field>
+        </Field>}
       </div>
 
       {tab === "sprint" && (

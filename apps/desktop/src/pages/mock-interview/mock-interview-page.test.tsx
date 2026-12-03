@@ -129,7 +129,7 @@ it("compares two completed interviews and shows the formal deltas", async () => 
   const first = defaultSession;
   const second = { ...first, id: "session-2", overallScore: 85, createdAt: "2026-01-02T00:00:00.000+00:00" };
   interviews.list.mockResolvedValueOnce([first, second]);
-  render(<MockInterviewPage />);
+  render(<MemoryRouter><MockInterviewPage /></MemoryRouter>);
   await screen.findByText("business.compareTitle");
   fireEvent.change(screen.getByLabelText("business.compareFrom"), { target: { value: "session-1" } });
   fireEvent.change(screen.getByLabelText("business.compareTo"), { target: { value: "session-2" } });
@@ -140,10 +140,11 @@ it("compares two completed interviews and shows the formal deltas", async () => 
 });
 
 it("opens the formal report only for a completed interview", async () => {
-  render(<MockInterviewPage />);
+  render(<MemoryRouter><MockInterviewPage /></MemoryRouter>);
   const button = await screen.findByRole("button", { name: "business.viewReport" });
   fireEvent.click(button);
   const region = await screen.findByRole("region", { name: "模拟面试报告 · 后端工程师" });
   await waitFor(() => expect(within(region).getByText(/正式总分：75/)).toBeInTheDocument());
   expect(interviews.report).toHaveBeenCalledWith("session-1");
 });
+import { MemoryRouter } from "react-router-dom";

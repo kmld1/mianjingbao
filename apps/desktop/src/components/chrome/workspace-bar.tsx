@@ -1,7 +1,27 @@
 import { PanelLeft, Search, Pin } from "lucide-react";
-import type { ActiveView, WorkspaceTab } from "@mianjingbao/contracts";
+import type { ActiveView, SectionKey, WorkspaceTab } from "@mianjingbao/contracts";
+import { useLocation } from "react-router-dom";
+import { classifyPath } from "@/app/tab-policy";
 import { useI18n } from "@/i18n";
 import { TabStrip } from "./tab-strip";
+import { WindowControls } from "./window-controls";
+
+const sectionLabels: Record<SectionKey, string> = {
+  mission: "nav.mission",
+  preparation: "nav.rolePreparation",
+  assets: "nav.assets",
+  about: "nav.about",
+  interview: "nav.mockInterview",
+  training: "nav.trainingCenter",
+  growth: "nav.growth",
+  gap: "business.gapTitle",
+  activity: "insights.activityTitle",
+  achievements: "insights.progressTitle",
+  history: "nav.history",
+  library: "nav.library",
+  audit: "nav.audit",
+  settings: "nav.settings",
+};
 
 export interface WorkspaceBarProps {
   collapsed: boolean;
@@ -40,6 +60,16 @@ export function WorkspaceBar({
   onOpenPinMenu,
 }: WorkspaceBarProps) {
   const { t } = useI18n();
+  const { pathname } = useLocation();
+  const route = classifyPath(pathname);
+  const context = pathname === "/sample"
+    ? t("sample.title")
+    : route.type === "section"
+      ? t(sectionLabels[route.key])
+      : route.type === "object" && activeView.type !== "tab"
+        ? t(`object.kind.${route.kind}`)
+        : undefined;
+  const tabView = route.type === "home" ? { type: "home" } as const : activeView;
 
   return (
     <header className="mjb-chrome" data-tauri-drag-region>
@@ -52,7 +82,7 @@ export function WorkspaceBar({
           aria-pressed={collapsed}
           disabled={toggleDisabled}
         >
-          <PanelLeft size={16} aria-hidden />
+          <PanelLeft size={16} strokeWidth={1.65} aria-hidden />
         </button>
         <span className="mjb-chrome-brand" data-tauri-drag-region>
           {t("app.name")}
@@ -61,7 +91,8 @@ export function WorkspaceBar({
       <div className="mjb-chrome-main" data-tauri-drag-region>
         <TabStrip
           tabs={tabs}
-          activeView={activeView}
+          activeView={tabView}
+          context={context}
           onActivateHome={onActivateHome}
           onActivateTab={onActivateTab}
           onCloseTab={onCloseTab}
@@ -72,12 +103,13 @@ export function WorkspaceBar({
         <div className="mjb-chrome-actions">
           <button
             type="button"
-            className="mjb-chrome-icon-button"
+            className="mjb-chrome-icon-button mjb-chrome-search"
             onClick={onOpenPalette}
             aria-label={t("chrome.search")}
             title={`${t("chrome.search")} (Ctrl+K)`}
           >
-            <Search size={15} aria-hidden />
+            <Search size={15} strokeWidth={1.65} aria-hidden />
+            <kbd aria-hidden>Ctrl K</kbd>
           </button>
           <button
             type="button"
@@ -89,9 +121,10 @@ export function WorkspaceBar({
               onOpenPinMenu(rect.right - 180, rect.bottom + 4);
             }}
           >
-            <Pin size={15} aria-hidden />
+            <Pin size={15} strokeWidth={1.65} aria-hidden />
           </button>
         </div>
+        <WindowControls />
       </div>
     </header>
   );

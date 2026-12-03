@@ -257,13 +257,11 @@ export function MissionPage() {
                 {t("business.missionEdit")}
               </Button>
             )}
-            <Button
-              variant="primary"
-              loading={suggest.isPending}
-              onClick={() => suggest.mutate()}
-            >
-              {mission ? t("business.missionRegenerate") : t("business.missionGenerate")}
-            </Button>
+            {mission && (
+              <Button variant="primary" loading={suggest.isPending} onClick={() => suggest.mutate()}>
+                {t("business.missionRegenerate")}
+              </Button>
+            )}
           </>
         }
       />

@@ -103,6 +103,13 @@
       "legacy_unknown": "未知（旧版）"
     }
   },
+  "table": {
+    "type": "类型",
+    "updatedAt": "更新时间",
+    "score": "评分",
+    "actions": "操作",
+    "open": "打开"
+  },
   "app": {
     "name": "面经宝",
     "tagline": "本地 AI 面试训练工作区"
@@ -124,6 +131,11 @@
     "toggleSidebar": "收起或展开侧栏"
   },
   "chrome": {
+    "minimizeWindow": "最小化窗口",
+    "maximizeWindow": "最大化窗口",
+    "restoreWindow": "还原窗口",
+    "closeWindow": "关闭窗口",
+    "windowActionFailed": "窗口操作失败",
     "search": "搜索或跳转",
     "searchShortcut": "Ctrl K",
     "pin": "固定入口",
