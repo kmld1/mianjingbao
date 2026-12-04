@@ -51,7 +51,8 @@ jobs:
       - run: npm run db:generate
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
+      # Allow cold starts for SQLite migration workers and the PDF parser on hosted Windows.
+      - run: npm test --workspace=apps/web -- --testTimeout=45000 --hookTimeout=45000
       - run: npm run build
       - run: npm run stage --workspace=@mianjingbao/desktop
       - run: git diff --exit-code -- package.json package-lock.json

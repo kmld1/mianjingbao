@@ -1,4 +1,3 @@
-import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,8 +5,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createClient } from "@libsql/client";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { resolveDbConfig } from "./db-config";
-
-const APP_DIR = path.resolve(import.meta.dirname, "../../..");
+import { deployTestMigrations } from "./test-helpers";
 
 let tempDir: string;
 let prisma: PrismaClient;
@@ -23,18 +21,10 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 
-function migrateInto(dbPath: string): void {
-  execSync("npx prisma migrate deploy", {
-    cwd: APP_DIR,
-    env: { ...process.env, DATABASE_URL: `file:${dbPath}` },
-    stdio: "pipe",
-  });
-}
-
 describe("wal initialization", () => {
   test("enables wal journal mode on a local sqlite database", async () => {
     const dbPath = path.join(tempDir, "wal-test.db");
-    migrateInto(dbPath);
+    deployTestMigrations(`file:${dbPath}`);
     vi.resetModules();
     vi.stubEnv("DATABASE_URL", `file:${dbPath}`);
     delete (globalThis as unknown as { prisma?: PrismaClient }).prisma;
@@ -74,7 +64,7 @@ describe("cli migrate and runtime client share one database", () => {
   });
   test("runtime reads a sentinel written after cli migration", async () => {
     const dbPath = path.join(tempDir, "sentinel.db");
-    migrateInto(dbPath);
+    deployTestMigrations(`file:${dbPath}`);
 
     const cliSide = createClient({ url: `file:${dbPath}` });
     await cliSide.execute("CREATE TABLE IF NOT EXISTS sentinel (value TEXT)");

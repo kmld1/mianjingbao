@@ -1,11 +1,9 @@
-import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import type { PrismaClient } from "@/generated/prisma/client";
-
-const APP_DIR = path.resolve(import.meta.dirname, "../../..");
+import { deployTestMigrations } from "./test-helpers";
 
 let tempDir: string;
 let prisma: PrismaClient;
@@ -56,11 +54,7 @@ describe("fresh database setup status (Release Blocker 回归)", () => {
 
   test("迁移后未完成 setup：databaseReady=true，completed=false，requiresSetup=true", async () => {
     const dbPath = path.join(tempDir, "migrated-not-complete.db");
-    execSync("npx prisma migrate deploy", {
-      cwd: APP_DIR,
-      env: { ...process.env, DATABASE_URL: `file:${dbPath}` },
-      stdio: "pipe",
-    });
+    deployTestMigrations(`file:${dbPath}`);
     const { getSetupState } = await loadService(dbPath);
 
     const state = await getSetupState();
@@ -71,11 +65,7 @@ describe("fresh database setup status (Release Blocker 回归)", () => {
 
   test("迁移并完成 setup：completed=true，requiresSetup=false", async () => {
     const dbPath = path.join(tempDir, "migrated-complete.db");
-    execSync("npx prisma migrate deploy", {
-      cwd: APP_DIR,
-      env: { ...process.env, DATABASE_URL: `file:${dbPath}` },
-      stdio: "pipe",
-    });
+    deployTestMigrations(`file:${dbPath}`);
     const { getSetupState } = await loadService(dbPath);
     const { setAppConfig } = await import("./config-service");
 

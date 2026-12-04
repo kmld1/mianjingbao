@@ -1,4 +1,4 @@
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,6 +17,7 @@ import {
   verifyBackupFile,
   writeRuntimeLock,
 } from "./backup-service";
+import { deployTestMigrations } from "./test-helpers";
 
 const APP_DIR = path.resolve(import.meta.dirname, "../../..");
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "mjb-backup-test-"));
@@ -25,16 +26,8 @@ const templateDbPath = path.join(TMP, "template.db");
 const onlineBackupDir = path.join(TMP, "backups");
 let source: Client;
 
-function migrateInto(dbFile: string): void {
-  execSync("npx prisma migrate deploy", {
-    cwd: APP_DIR,
-    env: { ...process.env, DATABASE_URL: `file:${dbFile}` },
-    stdio: "pipe",
-  });
-}
-
 beforeAll(async () => {
-  migrateInto(templateDbPath);
+  deployTestMigrations(`file:${templateDbPath}`);
   const dbPath = path.join(TMP, "online.db");
   fs.copyFileSync(templateDbPath, dbPath);
   source = createClient({ url: `file:${dbPath}` });
