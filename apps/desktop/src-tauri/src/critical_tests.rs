@@ -14,7 +14,7 @@ fn temp() -> PathBuf {
 }
 
 fn request(root: &Path, changed: bool) -> ImportRequest {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/g2-fixture-01-021");
+    let fixture = crate::migration_fixture_path("");
     ImportRequest {
         library_dir: root.to_path_buf(),
         source_path: if changed {

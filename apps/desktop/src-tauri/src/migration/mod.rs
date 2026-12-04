@@ -1959,8 +1959,7 @@ mod tests {
     }
 
     fn fixture_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../testdata/g2-fixture-01-021")
+        crate::migration_fixture_path("")
             .canonicalize()
             .expect("G2 fixture directory must exist")
     }
@@ -2051,8 +2050,7 @@ mod tests {
     #[tokio::test]
     async fn corrupt_fixture_rolls_back_without_installing_target() {
         let temp = TempDir::new("corrupt");
-        let corrupt = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../testdata/g2-fixture-corrupt-large.db")
+        let corrupt = crate::migration_fixture_path("legacy-corrupt.db")
             .canonicalize()
             .expect("corrupt fixture must exist");
         let err = import_legacy(ImportRequest {
