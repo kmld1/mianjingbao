@@ -2,7 +2,7 @@
 
 面经宝帮助求职者从真实作答中发现不足，经专项训练和换题复测验证进步。正式产品 v1.0.0 支持 Windows x64，个人本地免登录。
 
-实现与验收以本路线图和 [README](../README.md) 为准，视觉依据为 [DESIGN.md](../DESIGN.md)。维护者工作区中的计划与审查记录不随公开源码发布。
+正式 Windows x64 下载和构建入口见 [README](../README.md)，界面设计见 [DESIGN.md](../DESIGN.md)。下方清单是历史阶段记录。当前维护优先核查发布依赖、合成旧库迁移与异常恢复，之后根据真实厂商验收决定 Provider 改进范围。
 
 - [x] 本地所有者、SQLite、随包迁移、受限本机运行与可选择资料库。
 - [x] 简历/JD、岗位分析、模拟面试、训练、证据、成长档案与Markdown复盘。
@@ -23,4 +23,4 @@
 - [x] 增加无需模型的虚构训练样例。换题与原题同分时，保留训练优先级并给出再练建议。
 - [ ] 核验 Windows x64 安装包、内含程序与卸载器的 Authenticode 签名，完成正式发布。
 
-v1.0.0 候选使用 Tauri 2、Rust、React 19 与 SQLite/SQLx。旧版 Electron、Next.js 与 Prisma/SQLite 保留作为迁移基线和历史数据来源。旧版性能记录适用于旧版。SQLite 保存关系、索引与事务，Markdown 提供可读复盘。
+正式 Windows x64 v1.0.0 使用 Tauri 2、Rust、React 19 与 SQLite/SQLx。旧版 Electron、Next.js 与 Prisma/SQLite 保留作为迁移基线和历史数据来源。旧版性能记录适用于旧版。SQLite 保存关系、索引与事务，Markdown 提供可读复盘。

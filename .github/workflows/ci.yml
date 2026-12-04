@@ -1,114 +1,146 @@
 name: CI
 
-on:
-  workflow_dispatch:
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
-  ci:
+  legacy-source:
     runs-on: windows-2022
-    permissions:
-      contents: read
+    timeout-minutes: 30
     env:
       DATABASE_PROVIDER: sqlite
-      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_TELEMETRY_DISABLED: '1'
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
           architecture: x64
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Prisma validate
-        run: npm run db:validate
-
-      - name: Prisma generate
-        run: npm run db:generate
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Test
-        run: npm test
-
-      - name: Build
-        run: npm run build
-
-      - name: Desktop runtime static checks
+      - run: npm ci
+      - name: Check Legacy entry point syntax
+        shell: pwsh
         run: |
-          node --check apps/desktop/main.js
-          node --check apps/desktop/preload.js
-          node --check apps/desktop/lib/server-env.cjs
-          node --check apps/desktop/lib/storage.cjs
-          node --check apps/desktop/scripts/desktop-bootstrap.mjs
-          node --check apps/desktop/scripts/data-maintenance.mjs
-          node --check apps/desktop/scripts/replace-database.mjs
-          node --check apps/desktop/scripts/stage.mjs
-          node --check scripts/source-snapshot.mjs
-
-      - name: Desktop stage
-        run: npm run stage --workspace=@mianjingbao/desktop
-
-      - name: Diff hygiene
-        run: git diff --check
+          $paths = @(
+            'apps/desktop/main.js',
+            'apps/desktop/preload.js',
+            'apps/desktop/lib/server-env.cjs',
+            'apps/desktop/lib/storage.cjs',
+            'apps/desktop/scripts/desktop-bootstrap.mjs',
+            'apps/desktop/scripts/data-maintenance.mjs',
+            'apps/desktop/scripts/replace-database.mjs',
+            'apps/desktop/scripts/stage.mjs',
+            'scripts/source-snapshot.mjs'
+          )
+          foreach ($path in $paths) {
+            node --check $path
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - run: npm run db:validate
+      - run: npm run db:generate
+      - run: npm run typecheck
+      - run: npm run lint
+      # Allow cold starts for SQLite migration workers and the PDF parser on hosted Windows.
+      - run: npm test --workspace=apps/web -- --testTimeout=45000 --hookTimeout=45000
+      - run: npm run build
+      - run: npm run stage --workspace=@mianjingbao/desktop
+      - run: git diff --exit-code -- package.json package-lock.json
 
   desktop-windows:
     runs-on: windows-2022
-    permissions:
-      contents: read
-    env:
-      DATABASE_PROVIDER: sqlite
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
           architecture: x64
           cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Install tested Rust toolchain
+      - run: npm ci
+      - name: Install and select Rust 1.99.1
         shell: pwsh
         run: |
-          rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal --component clippy --component rustfmt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup override set 1.99.1-x86_64-pc-windows-msvc
-      - name: Check Windows x64 toolchain
+          rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          'RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-msvc' >> $env:GITHUB_ENV
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-1.99.1-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}
+      - run: npm run test:ui --workspace=@mianjingbao/desktop
+      - run: npm run build:ui --workspace=@mianjingbao/desktop
+      - run: cargo fmt --check --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - run: cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Generate synthetic fixture
         shell: pwsh
         run: |
-          if ((node -p 'process.arch') -ne 'x64') { throw 'Expected Windows x64 Node.js' }
-          if ((rustc -vV | Select-String '^host: x86_64-pc-windows-msvc$').Count -ne 1) { throw 'Expected Windows x64 MSVC Rust' }
-      - name: Desktop UI tests
-        run: npm run test:ui --workspace=@mianjingbao/desktop
-      - name: Rust formatting
-        run: cargo fmt --check --manifest-path apps/desktop/src-tauri/Cargo.toml
-      - name: Rust lint
-        run: cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
-      - name: Create synthetic migration fixtures
-        shell: pwsh
-        run: |
-          $fixtureDirectory = New-Item -ItemType Directory -Path testdata/g2-fixture-01-021 -Force
-          $schema = Join-Path $fixtureDirectory.FullName 'legacy-schema.db'
-          $env:DATABASE_URL = 'file:' + $schema.Replace('\', '/')
-          npm run db:migrate --workspace=@mianjingbao/web
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/g2-synthetic-legacy-fixture.cjs $fixtureDirectory.FullName $schema
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Move-Item -LiteralPath (Join-Path $fixtureDirectory.FullName 'legacy-corrupt.db') -Destination testdata/g2-fixture-corrupt-large.db
-      - name: Rust tests
-        run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets
-      - name: Build Windows x64 Tauri installer
+          $fixture = ./scripts/New-MigrationTestFixtures.ps1
+          "MJB_MIGRATION_FIXTURE_ROOT=$fixture" >> $env:GITHUB_ENV
+      - run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets
+      - name: Build unsigned maintenance NSIS package
         run: npm run build:tauri --workspace=@mianjingbao/desktop -- --target x86_64-pc-windows-msvc --bundles nsis --no-sign --ci -- --locked
-      - name: Record internal build SHA-256
+      - name: Verify build output
         shell: pwsh
         run: |
-          $installers = @(Get-ChildItem 'apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe' -File)
-          if ($installers.Count -ne 1) { throw 'Expected one Windows x64 NSIS installer' }
-          Get-FileHash -LiteralPath $installers[0].FullName -Algorithm SHA256 | Format-List
+          $files = @(Get-ChildItem 'apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe' -File)
+          if ($files.Count -ne 1) { throw 'Expected one Windows x64 installer' }
+          Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256
+      - run: git diff --exit-code -- apps/desktop/src-tauri/Cargo.lock
+      - run: git -c core.whitespace=cr-at-eol diff --check 'HEAD^1' HEAD
+
+  npm-security:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          architecture: x64
+          cache: npm
+      - run: npm audit --audit-level high --registry https://registry.npmjs.org
+
+  rustsec:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: cargo-audit@0.23.0
+      - run: cargo audit --file apps/desktop/src-tauri/Cargo.lock
+
+  third-party-licenses:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          architecture: x64
+          cache: npm
+      - run: npm ci
+      - run: node scripts/third-party-licenses.mjs

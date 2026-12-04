@@ -568,4 +568,17 @@ pub(crate) fn test_checkpoint(name: &str) {
 mod critical_tests;
 
 #[cfg(test)]
+fn migration_fixture_path(name: &str) -> std::path::PathBuf {
+    if let Some(root) = std::env::var_os("MJB_MIGRATION_FIXTURE_ROOT") {
+        return std::path::PathBuf::from(root).join(name);
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata");
+    if name == "legacy-corrupt.db" {
+        root.join("g2-fixture-corrupt-large.db")
+    } else {
+        root.join("g2-fixture-01-021").join(name)
+    }
+}
+
+#[cfg(test)]
 mod agent_eval;
