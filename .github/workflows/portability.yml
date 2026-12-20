@@ -1,0 +1,54 @@
+name: Native portability
+
+on:
+  push:
+    branches: [main, feat/macos-adaptive-coach]
+    paths:
+      - .github/workflows/portability.yml
+      - scripts/desktop-portability.mjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-v1:
+    name: Windows v1.0.0 / create and verify synthetic backup
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify the published installer and exercise its actual CLI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://github.com/kmld1/mianjingbao/releases/download/v1.0.0'
+          $installer = Join-Path $env:RUNNER_TEMP 'MianJingBao_1.0.0_x64-setup.exe'
+          $checksums = Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt'
+          $expected = 'aa54091415af81b9fe76c61034449fa4b4fcb13b768e5c8d87ef64f75c83094d'
+          Invoke-WebRequest "$base/SHA256SUMS.txt" -OutFile $checksums
+          if ((Get-FileHash $checksums -Algorithm SHA256).Hash -ne 'e90e46f5af804c9d3274c7d718fe2b2204eece8d55df61aa5810a5e9d1416d3f') {
+            throw 'Historical checksum file changed'
+          }
+          if ((Get-Content -Raw $checksums) -notmatch $expected) { throw 'Historical checksum missing' }
+          Invoke-WebRequest "$base/MianJingBao_1.0.0_x64-setup.exe" -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $expected) { throw 'Historical installer changed' }
+          $directory = Join-Path $env:RUNNER_TEMP 'mjb-v1'
+          $proc = Start-Process -FilePath $installer -ArgumentList "/S /D=$directory" -PassThru -Wait
+          if ($proc.ExitCode -ne 0) { throw 'NSIS install failed' }
+          $cli = Join-Path $directory 'mjb-cli.exe'
+          if ((& $cli --version) -ne 'mjb-cli 1.0.0') { throw 'Incorrect CLI version' }
+          node scripts/desktop-portability.mjs $cli (Join-Path $env:RUNNER_TEMP 'windows-v1') 10
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fictional-windows-1.0.0
+          path: ${{ runner.temp }}/windows-v1/fictional.mjbbackup
+          if-no-files-found: error
+          retention-days: 3
