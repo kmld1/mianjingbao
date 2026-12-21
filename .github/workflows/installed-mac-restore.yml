@@ -1,0 +1,39 @@
+name: Restore the installed v1.1.0 Mac CLI fixture on Windows
+on:
+  push:
+    branches: [codex/verify-installed-mac-1.1.0]
+permissions:
+  contents: read
+jobs:
+  restore:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify the synthetic fixture and check out the exact production source
+        shell: bash
+        run: |
+          set -eu
+          gzip -dc scripts/fixtures/fictional-mac-arm64.mjbbackup.gz > "./fictional.mjbbackup"
+          echo "03298f288f90005a56c0224204d45210521429a3ed2a3b3bc7af604a246ed8db  ./fictional.mjbbackup" | sha256sum -c -
+          git checkout --detach 34fe9d34b6c101a63e721439e803817ab910b9a6
+          test "$(git rev-parse HEAD)" = 34fe9d34b6c101a63e721439e803817ab910b9a6
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup override set 1.100.0
+      - name: Build the unmodified Windows CLI and restore the signed Mac package's output
+        shell: bash
+        run: |
+          set -eu
+          cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --bin mjb-cli
+          node scripts/desktop-portability.mjs apps/desktop/src-tauri/target/debug/mjb-cli.exe peer-restore 11 "./fictional.mjbbackup"
