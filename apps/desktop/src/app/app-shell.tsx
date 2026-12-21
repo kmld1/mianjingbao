@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { useI18n } from "@/i18n";
 import { Sidebar } from "@/components/layout/sidebar";
@@ -32,6 +33,33 @@ export function AppShell() {
   const discardConfirm = Boolean(draftBlock && discardTarget === draftBlock);
   const [closeListenerError, setCloseListenerError] = useState(false);
   const [closeListenerAttempt, setCloseListenerAttempt] = useState(0);
+
+  const menuController = useRef(controller);
+  menuController.current = controller;
+  useEffect(() => {
+    if (!isTauri() || !navigator.userAgent.includes("Macintosh")) return;
+    let disposed = false;
+    const audio = listen("mjb:stop-audio", () => {
+      if(!disposed) window.dispatchEvent(new Event("mjb:stop-audio"));
+    });
+    void audio.catch(()=>setCloseListenerError(true));
+    const stop = listen<string>("mjb:menu", ({ payload }) => {
+      const current = menuController.current;
+      if (disposed || current.closing || document.querySelector("dialog[open]")) return;
+      if (payload === "search") setPaletteOpen(true);
+      if (payload === "settings") {
+        setPaletteOpen(false);
+        current.goSection("settings");
+      }
+      if (payload === "close") {
+        const active = current.session.activeView;
+        if (active.type === "tab") current.closeTab(active.tabId);
+        else void getCurrentWindow().close().catch(() => setCloseListenerError(true));
+      }
+    });
+    void stop.catch(() => setCloseListenerError(true));
+    return () => { disposed = true; void audio.then((unlisten)=>unlisten(),()=>{}); void stop.then((unlisten) => unlisten(), () => {}); };
+  }, [closeListenerAttempt]);
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -110,6 +138,9 @@ export function AppShell() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (event.metaKey && isTauri() && navigator.userAgent.includes("Macintosh") &&
+          ["w", "k", ",", "q"].includes(event.key.toLowerCase())) return;
       const target = event.target as HTMLElement | null;
       const editable =
         target !== null &&

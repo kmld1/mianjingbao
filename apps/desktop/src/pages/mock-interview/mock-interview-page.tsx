@@ -1,4 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {useSearchParams} from "react-router-dom";
+import {CasePicker, EvidenceLinks} from "@/coach/recommendation";
+import {useCoach, refreshCoach} from "@/coach/use-coach";
+import {useAnswer} from "@/coach/use-answer";
+import {AnswerStatus} from "@/coach/answer-status";
+import {Textarea} from "@/components/ui/textarea";
+import { PrivatePracticeButton } from "@/coach/private-practice";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -50,7 +57,9 @@ export function MockInterviewPage() {
   const [mode, setMode] = useState("technical");
   const [totalRounds, setTotalRounds] = useState(3);
 
-  const [answer, setAnswer] = useState("");
+  const [search, setSearch] = useSearchParams();
+  const coach = useCoach();
+  const [later, setLater] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [report, setReport] = useState<ReportDocument | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
@@ -97,16 +106,47 @@ export function MockInterviewPage() {
   );
   const openRound = active?.rounds.find((round) => !round.answer.trim()) ?? null;
 
+  const draft = useAnswer("interview", openRound?.id);
+  const {answer, setAnswer} = draft;
+  const sessionId = search.get("session");
+  useEffect(() => {
+    let current = true;
+    if (sessionId && isTauri()) {
+      void extendedIpc.interviews.get(sessionId).then(session => {
+        if (current) {
+          setActive(session);
+          if (session.providerId) setProviderId(session.providerId);
+        }
+      }).catch(e => {if (current) setError(messageOf(e,t("business.loadFailed")));});
+    } else setActive(null);
+    return () => {current = false;};
+  }, [sessionId, t]);
+  const role = coach.role;
+  const wait = coach.data?.enabled && (!active || active.caseId === role?.id) && coach.data.preferences.waitForAnswer;
+  useEffect(() => {
+    let current = true;
+    if (!role) return;
+    setTargetRole(role.role);
+    setCompanyProfileId("");
+    setJdSummary("");
+    if (role.jdId) void businessIpc.jobDescriptions.get(role.jdId).then(jd => {
+      if (current) setJdSummary(text => text || jd.content.slice(0, 3000));
+    }).catch(e => { if (current) setError(messageOf(e,t("business.loadFailed"))); });
+    return () => { current = false; };
+  }, [role?.id, role?.jdId]);
+
   const create = async () => {
     if (!providerId) {
       setError(t("business.noProvider"));
       return;
     }
+    if (!(await draft.start("interview:new"))) return;
     setStatus("saving");
     setError(null);
     try {
       const session = await extendedIpc.interviews.create({
         providerId,
+        caseId: role?.id,
         companyProfileId: companyProfileId || undefined,
         targetRole: targetRole || t("business.interviewDefaultRole"),
         jdSummary,
@@ -114,17 +154,21 @@ export function MockInterviewPage() {
         totalRounds,
       });
       setActive(session);
-      setAnswer("");
       await load();
       setStatus("saved");
+      draft.finish();
+      setSearch({session: session.id}, {replace: true});
     } catch (caught) {
+      draft.finish();
       setStatus("failed");
       setError(messageOf(caught, t("business.analysisFailed")));
     }
   };
 
   const submit = async () => {
-    if (!active || !openRound || !providerId) return;
+    if (!active || !openRound || !providerId || !draft.ready || !answer.trim()) return;
+    const requestId = newRequestId();
+    if (!(await draft.start(requestId))) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -133,14 +177,14 @@ export function MockInterviewPage() {
         roundIndex: openRound.roundIndex,
         answer,
         providerId,
-        requestId: newRequestId(),
+        requestId,
       });
       setActive(session);
-      setAnswer("");
       await load();
     } catch (caught) {
       setError(messageOf(caught, t("business.analysisFailed")));
     } finally {
+      draft.finish();
       setSubmitting(false);
     }
   };
@@ -150,6 +194,7 @@ export function MockInterviewPage() {
     setSubmitting(true);
     try {
       const session = await extendedIpc.interviews.complete(active.id);
+      refreshCoach();
       setActive(session);
       await load();
     } catch (caught) {
@@ -164,6 +209,7 @@ export function MockInterviewPage() {
     setSubmitting(true);
     setError(null);
     try {
+      await draft.flush();
       const session = await extendedIpc.interviews[operation](active.id);
       setActive(session);
       await load();
@@ -204,7 +250,9 @@ export function MockInterviewPage() {
 
   return (
     <div className="mjb-page">
-      <PageHeader title={t("business.interviewTitle")} description={t("business.interviewDescription")} />
+      <PageHeader title={t("business.interviewTitle")} actions={active
+        ? <Button disabled={submitting} onClick={() => {setLater(false); setSearch({});}}>{t("business.newInterview")}</Button>
+        : <><CasePicker coach={coach} disabled={!!draft.request} /><PrivatePracticeButton /></>} />
 
       {!isTauri() ? (
         <EmptyState title={t("common.offline")} description={t("errors.notInDesktop")} />
@@ -212,12 +260,13 @@ export function MockInterviewPage() {
         <p className="mjb-note" aria-busy="true">{t("common.loading")}</p>
       ) : (
         <>
-          <section className="mjb-section" aria-labelledby="interview-new">
+          {error && <p className="mjb-note" data-tone="danger" role="alert">{error}</p>}
+          {!active && <section className="mjb-section" aria-labelledby="interview-new">
             <h2 id="interview-new" className="mjb-section-title">{t("business.newInterview")}</h2>
             <div className="mjb-business-form">
               <ModelSourceField value={providerId} onChange={setProviderId} providers={providers} />
               <Field label={t("business.targetRole")}>
-                <Input value={targetRole} onChange={(event) => setTargetRole(event.target.value)} />
+                <Input readOnly={!!role} value={targetRole} onChange={(event) => setTargetRole(event.target.value)} />
               </Field>
               <Field label={t("business.companyProfileOptional")}>
                 <Select
@@ -233,7 +282,7 @@ export function MockInterviewPage() {
                 />
               </Field>
               <Field label={t("business.interviewJdSummary")}>
-                <Input value={jdSummary} onChange={(event) => setJdSummary(event.target.value)} />
+                <Textarea rows={3} value={jdSummary} onChange={(event) => setJdSummary(event.target.value)} />
               </Field>
               <Field label={t("business.interviewMode")}>
                 <Select
@@ -256,35 +305,43 @@ export function MockInterviewPage() {
                   onChange={(event) => setTotalRounds(Number(event.target.value))}
                 />
               </Field>
+              {coach.data && <EvidenceLinks view={coach.data} />}
+              <label className="mjb-coach-check">
+                <input type="checkbox" checked={later || !!wait} disabled={!!wait} onChange={event => setLater(event.target.checked)} />
+                {t("desktop.showFeedbackOnlyAtThe")}
+              </label>
               <div className="mjb-business-toolbar">
                 <Button variant="primary" disabled={!providerId} loading={status === "saving"} onClick={() => void create()}>
                   {t("business.newInterview")}
                 </Button>
                 {status !== "idle" && <InlineStatus status={status} />}
+                <AnswerStatus draft={draft} />
               </div>
             </div>
-            {error && <p className="mjb-note" data-tone="danger" role="alert">{error}</p>}
-          </section>
+          </section>}
 
           {active && (
             <section className="mjb-section" aria-labelledby="interview-active">
               <h2 id="interview-active" className="mjb-section-title">
-                {active.targetRole} · {statusLabel(t, active.status)} · {active.currentRound}/{active.totalRounds}
+                {active.targetRole} · {statusLabel(t, active.status)} · {Math.min(active.currentRound + (openRound ? 1 : 0), active.totalRounds)}/{active.totalRounds}
               </h2>
               {active.overallScore != null && (
                 <p className="mjb-business-score">
                   {active.overallScore} <span className="mjb-business-muted">/ 100</span>
                 </p>
               )}
+              {active.status === "active" && openRound && <h3>{openRound.question}</h3>}
+              {active.rounds.some(r => !!r.answer) && <details className="mjb-fold" open={!openRound || !(later || wait)}>
+              <summary>{t("desktop.submittedAnswers")}</summary>
               <ol className="mjb-ui-list">
-                {active.rounds.map((round) => (
+                {active.rounds.filter(r => r.answer).map((round) => (
                   <li className="mjb-ui-list-item" key={round.id}>
                     <div>
                       <strong>{t("business.question")} {round.roundIndex + 1}：{round.question}</strong>
                       {round.answer && (
                         <p className="mjb-business-muted">{t("business.answer")}：{round.answer}</p>
                       )}
-                      {round.feedback && (
+                      {round.feedback && (active.status === "completed" || !(later || wait)) && (
                         <p className="mjb-business-muted">
                           {round.score} / 100 · {round.feedback}
                           {round.improvementTip && ` · ${round.improvementTip}`}
@@ -294,30 +351,32 @@ export function MockInterviewPage() {
                   </li>
                 ))}
               </ol>
+              </details>}
               {active.status === "active" && openRound && (
                 <div className="mjb-business-form">
                   <div className="mjb-business-toolbar">
-                    <VoiceOutput key={openRound.id} locale={locale} text={openRound.question} />
+                    <VoiceOutput key={"out-" + openRound.id} locale={locale} text={openRound.question} />
                     <VoiceInput
-                      key={openRound.id}
+                      key={"in-" + openRound.id}
                       locale={locale}
-                      onTranscript={(text) =>
-                        setAnswer((current) => (current ? `${current}\n${text}` : text))
-                      }
+                      disabled={submitting || !draft.ready}
+                      onTranscript={draft.append}
                     />
                   </div>
+                  <ModelSourceField value={providerId} onChange={setProviderId} providers={providers} />
                   <Field label={t("business.answer")}>
-                    <textarea
-                      className="mjb-ui-textarea"
+                    <Textarea
+                      disabled={!draft.ready || submitting}
                       rows={6}
                       value={answer}
                       onChange={(event) => setAnswer(event.target.value)}
                     />
                   </Field>
                   <div className="mjb-business-toolbar">
-                    <Button variant="primary" loading={submitting} onClick={() => void submit()}>
+                    <Button variant="primary" loading={submitting} disabled={!providerId || !answer.trim() || !draft.ready} onClick={() => void submit()}>
                       {t("business.submitAnswer")}
                     </Button>
+                    <AnswerStatus draft={draft} />
                     <Button
                       variant="secondary"
                       disabled={submitting}
@@ -488,7 +547,7 @@ export function MockInterviewPage() {
                         {session.overallScore != null ? ` · ${session.overallScore} / 100` : ""}
                       </p>
                     </div>
-                    <Button size="sm" onClick={() => void extendedIpc.interviews.get(session.id).then(setActive)}>
+                    <Button size="sm" disabled={submitting} onClick={() => {setLater(false); setSearch({session: session.id});}}>
                       {t("business.edit")}
                     </Button>
                     {session.status === "completed" && (

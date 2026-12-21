@@ -156,7 +156,7 @@ pub async fn load_settings(
     })
 }
 
-pub async fn save_config(
+pub async fn normalize_config(
     pool: &SqlitePool,
     store: &dyn SecretStore,
     config: &ProviderConfig,
@@ -179,14 +179,16 @@ pub async fn save_config(
         enabled: config.enabled,
         cloud_consent: config.cloud_consent,
     };
-    repo::config::set(
-        pool,
-        &config_key(&normalized.provider_id),
-        &serde_json::to_value(&normalized)
-            .map_err(|_| AppError::internal("Provider 配置序列化失败。"))?,
-        "ai",
-    )
-    .await?;
+    Ok(normalized)
+}
+
+pub async fn save_config(
+    pool: &SqlitePool,
+    store: &dyn SecretStore,
+    config: &ProviderConfig,
+) -> Result<ProviderConfig, AppError> {
+    let normalized = normalize_config(pool, store, config).await?;
+    crate::services::adaptive::policy::replace(pool, &normalized, &[]).await?;
     Ok(normalized)
 }
 
@@ -267,7 +269,10 @@ pub async fn authorize(
             )
         })?;
     let (preset, url, scope, model) = validate_config(&config).map_err(AiError::into_app_error)?;
-    if scope == UrlScope::Cloud {
+    if !config.enabled {
+        return Err(AppError::new("AI_NOT_CONFIGURED", "模型来源已停用。"));
+    }
+    if scope == UrlScope::Cloud || !super::security::on_device(&url) {
         if settings.mode != MODE_HYBRID {
             return Err(AppError::new(
                 "AI_NOT_CONFIGURED",
@@ -291,6 +296,8 @@ pub async fn authorize(
                 ));
             }
         }
+    } else if catalog::is_custom(preset) {
+        store.get(&config.provider_id, &origin_of(&url)).await?
     } else {
         None
     };

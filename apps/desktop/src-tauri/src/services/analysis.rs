@@ -204,13 +204,23 @@ pub async fn run_analysis(
         authorized.api_key.clone(),
         authorized.scope,
     );
-    let messages = prompt_messages(
+    let mut messages = prompt_messages(
         &resume.title,
         &resume.content,
         &jd.company,
         &jd.position,
         &jd.content,
     );
+    let history_revision = if let Some(id) = input.case_id.as_deref() {
+        let matches:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM preparation_case WHERE owner_id='local_owner' AND deleted_at IS NULL AND id=? AND resume_id=? AND jd_id=?)")
+            .bind(id).bind(&input.resume_id).bind(&input.jd_id).fetch_one(pool).await.map_err(map_sqlx)?;
+        if !matches {
+            return Err(AppError::conflict("岗位与简历或职位不一致。"));
+        }
+        super::adaptive::enrich(pool, &authorized, id, &jd.content, &mut messages).await?
+    } else {
+        None
+    };
     let (output, meta) = generate_json_with(
         &transport,
         &authorized,
@@ -222,6 +232,7 @@ pub async fn run_analysis(
             temperature: Some(0.2),
             thinking: false,
             model_tier: "flash".into(),
+            history_revision,
         },
         cancel,
         Some(pool),
@@ -461,7 +472,7 @@ pub async fn test_connection(
     store: &dyn SecretStore,
     provider_id: &str,
 ) -> Result<String, AppError> {
-    crate::providers::runtime::connection_test(pool, store, provider_id).await
+    crate::providers::runtime::connection_test(pool, store, provider_id, None).await
 }
 
 /* ----------------------------------------- F33 岗位差距分析 / JD 拆解 */
@@ -733,6 +744,7 @@ pub async fn run_role_gap_with(
         temperature: Some(0.2),
         thinking: false,
         model_tier: "flash".into(),
+        history_revision: None,
     };
     let (output, meta) = generate_json_with(
         llm,
@@ -820,6 +832,7 @@ pub async fn run_jd_breakdown_with(
         temperature: Some(0.2),
         thinking: false,
         model_tier: "flash".into(),
+        history_revision: None,
     };
     let (output, meta) = generate_json_with(
         llm,

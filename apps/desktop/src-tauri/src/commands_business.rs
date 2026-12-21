@@ -19,7 +19,7 @@ use crate::error::AppError;
 use crate::migration::{self, ImportRequest};
 use crate::providers::catalog::{self, Capabilities, NetworkScope, Protocol, ProviderPreset};
 use crate::providers::config::{
-    AiSettings, ProviderConfig, load_settings, save_config, set_active_provider, set_mode,
+    AiSettings, ProviderConfig, load_settings, normalize_config, set_active_provider, set_mode,
 };
 use crate::providers::secrets::{SecretStore, origin_of};
 use crate::services::analysis::{
@@ -370,7 +370,12 @@ pub async fn list_reports(
     query: Option<ListQuery>,
 ) -> Result<Vec<ReportSummary>, AppError> {
     let db = state.db().await?;
-    repo::report::list(db.pool(), include_deleted(query.as_ref()), limit(query)).await
+    repo::report::list(
+        db.pool(),
+        include_deleted(query.as_ref()),
+        query.and_then(|q| q.limit).unwrap_or(200),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -684,12 +689,18 @@ pub async fn get_ai_settings(state: State<'_, AppState>) -> Result<AiSettings, A
 pub async fn save_provider_config(
     state: State<'_, AppState>,
     config: ProviderConfig,
+    purposes: Option<Vec<String>>,
 ) -> Result<ProviderConfig, AppError> {
+    let _guard = state.library_transition.lock().await;
     let db = state.db().await?;
-    save_config(db.pool(), &state.secrets_for(&db).await?, &config).await
+    state.cancel_model_requests()?;
+    let saved = normalize_config(db.pool(), &state.secrets_for(&db).await?, &config).await?;
+    crate::services::adaptive::policy::replace(db.pool(), &saved, &purposes.unwrap_or_default())
+        .await?;
+    Ok(saved)
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetApiKeyInput {
     pub provider_id: String,
@@ -704,6 +715,7 @@ pub async fn set_provider_api_key(
     state: State<'_, AppState>,
     input: SetApiKeyInput,
 ) -> Result<bool, AppError> {
+    let _guard = state.library_transition.lock().await;
     let db = state.db().await?;
     let config = ProviderConfig {
         provider_id: input.provider_id,
@@ -715,10 +727,12 @@ pub async fn set_provider_api_key(
     };
     let (_, url, _, _) = crate::providers::config::validate_config(&config)
         .map_err(|error| error.into_app_error())?;
+    state.cancel_model_requests()?;
+    let key = zeroize::Zeroizing::new(input.api_key);
     state
         .secrets_for(&db)
         .await?
-        .set(&config.provider_id, &origin_of(&url), &input.api_key)
+        .set(&config.provider_id, &origin_of(&url), &key)
         .await?;
     Ok(true)
 }
@@ -728,7 +742,10 @@ pub async fn clear_provider_api_key(
     state: State<'_, AppState>,
     provider_id: String,
 ) -> Result<(), AppError> {
+    let _guard = state.library_transition.lock().await;
     let db = state.db().await?;
+    state.cancel_model_requests()?;
+    crate::services::adaptive::policy::revoke(db.pool(), &provider_id).await?;
     state
         .secrets_for(&db)
         .await?
@@ -738,7 +755,9 @@ pub async fn clear_provider_api_key(
 
 #[tauri::command]
 pub async fn set_ai_mode(state: State<'_, AppState>, mode: String) -> Result<(), AppError> {
+    let _guard = state.library_transition.lock().await;
     let db = state.db().await?;
+    state.cancel_model_requests()?;
     set_mode(db.pool(), &mode).await
 }
 
@@ -755,12 +774,15 @@ pub async fn set_provider_active(
 pub async fn test_ai_connection(
     state: State<'_, AppState>,
     provider_id: String,
+    request_id: String,
 ) -> Result<String, AppError> {
+    let cancel = state.register_analysis_cancel(&request_id)?;
     let db = state.db().await?;
     crate::providers::runtime::connection_test(
         db.pool(),
         &state.secrets_for(&db).await?,
         &provider_id,
+        Some(cancel.receiver.clone()),
     )
     .await
 }

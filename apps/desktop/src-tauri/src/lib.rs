@@ -15,13 +15,19 @@ pub mod commands_library;
 pub mod commands_preparation;
 pub mod contracts;
 pub mod db;
+mod desktop_files;
 mod durability;
 pub mod error;
 pub mod library_registry;
+#[cfg(target_os = "macos")]
+mod mac_menu;
+#[cfg(all(feature = "qa-native", target_os = "macos"))]
+mod macos_qa;
 pub mod migration;
 pub mod preferences;
 pub mod providers;
 pub mod services;
+mod speech;
 mod window_close;
 pub mod workspace;
 
@@ -48,7 +54,8 @@ pub struct AppState {
     /// 注册表未来版本或读写失败时保留错误，避免覆盖更高版本数据。
     pub registry_error: Option<String>,
     preferences: preferences::PreferenceStore,
-    library: Option<db::LibraryManager>,
+    library: std::sync::OnceLock<db::LibraryManager>,
+    can_relocate: bool,
     library_error: Option<String>,
     pub(crate) secrets: AppSecretStore,
     analysis_cancels: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
@@ -110,7 +117,8 @@ impl AppState {
                 .err()
                 .map(|error| error.message);
         }
-        if library_error.is_none() {
+        let can_relocate = library_error.is_none();
+        if can_relocate {
             let first_run = registry.is_empty();
             let active_record = registry.active().cloned();
             let active_path = active_record
@@ -181,7 +189,8 @@ impl AppState {
             registry: Mutex::new(registry),
             registry_error,
             preferences,
-            library,
+            library: library.map(std::sync::OnceLock::from).unwrap_or_default(),
+            can_relocate,
             library_error,
             secrets,
             analysis_cancels: Mutex::new(HashMap::new()),
@@ -189,7 +198,7 @@ impl AppState {
     }
 
     pub async fn db(&self) -> Result<db::Database, error::AppError> {
-        match &self.library {
+        match self.library.get() {
             Some(library) => library.db().await,
             None => Err(error::AppError::database(
                 self.library_error
@@ -210,18 +219,18 @@ impl AppState {
     }
 
     pub fn library_manager(&self) -> Option<&db::LibraryManager> {
-        self.library.as_ref()
+        self.library.get()
     }
 
     pub fn current_library_dir(&self) -> PathBuf {
         self.library
-            .as_ref()
+            .get()
             .map(|library| library.directory())
             .unwrap_or_else(|| self.library_dir.clone())
     }
 
     pub fn library_id(&self) -> Option<String> {
-        self.library.as_ref().map(|library| library.library_id())
+        self.library.get().map(|library| library.library_id())
     }
 
     pub fn registry_snapshot(&self) -> Result<library_registry::LibraryRegistry, error::AppError> {
@@ -249,6 +258,32 @@ impl AppState {
             id: request_id.to_string(),
             receiver: rx,
         })
+    }
+
+    pub(crate) fn require_idle(&self) -> Result<(), error::AppError> {
+        if self
+            .analysis_cancels
+            .lock()
+            .map_err(|_| error::AppError::internal("请求状态不可用。"))?
+            .is_empty()
+        {
+            return Ok(());
+        }
+        Err(error::AppError::conflict(
+            "有正在执行的模型请求，请先取消或等待完成。",
+        ))
+    }
+
+    /// A permissions change interrupts in-flight streams and their retry loops.
+    pub(crate) fn cancel_model_requests(&self) -> Result<(), error::AppError> {
+        let cancels = self
+            .analysis_cancels
+            .lock()
+            .map_err(|_| error::AppError::internal("请求状态不可用。"))?;
+        for tx in cancels.values() {
+            tx.send_replace(true);
+        }
+        Ok(())
     }
 
     pub fn cancel_analysis(&self, request_id: &str) -> bool {
@@ -350,16 +385,27 @@ pub fn run() {
                 .load()
                 .ok()
                 .map(|prefs| prefs.window_layout());
+            #[cfg(target_os = "macos")]
+            {
+                mac_menu::install(app.handle(), state.locale())?;
+                app.on_menu_event(mac_menu::dispatch);
+            }
             app.manage(state);
+            #[cfg(all(feature = "qa-native", target_os = "macos"))]
+            if let Some(window) = app.get_webview_window("main") {
+                macos_qa::start(window);
+            }
             if let (Some(window), Some(layout)) = (app.get_webview_window("main"), layout)
-                && (960..=10000).contains(&layout.width)
-                && (640..=10000).contains(&layout.height)
+                && (commands::MIN_SIZE.0..=10000).contains(&layout.width)
+                && (commands::MIN_SIZE.1..=10000).contains(&layout.height)
             {
                 let _ = window.set_size(tauri::LogicalSize::new(layout.width, layout.height));
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            speech::begin_dictation,
+            speech::end_dictation,
             commands::app_info,
             commands::health_check,
             commands::get_theme_preference,
@@ -408,6 +454,15 @@ pub fn run() {
             commands_business::get_jd_breakdown,
             commands_business::list_reports,
             commands_business::get_report,
+            desktop_files::pick_local_path,
+            desktop_files::export_markdown,
+            desktop_files::reveal_report,
+            services::adaptive::coach_sources,
+            services::adaptive::coach_view,
+            services::adaptive::temporary::private_practice,
+            services::adaptive::reader::coach_memories,
+            services::adaptive::coach_action,
+            services::adaptive::policy::provider_purposes,
             commands_business::update_report,
             commands_business::delete_report,
             commands_business::restore_report,

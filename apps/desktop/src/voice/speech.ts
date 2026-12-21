@@ -1,9 +1,7 @@
-/**
- * F39 语音能力：只封装浏览器/系统提供的 Web Speech 能力。
- *
- * - 语音合成通常由系统语音完成；语音识别是否联网取决于 WebView/系统实现。
- * - 因此语音输入默认关闭，首次使用必须明确授权；不支持时明确降级。
- */
+/** F39. The macOS path uses installed models. Web Speech requires separate consent. */
+import {dictation,isTauri} from "@/services/ipc";
+
+export const nativeSpeech = () => isTauri() && navigator.userAgent.includes("Macintosh");
 
 interface SpeechRecognitionResultLike {
   isFinal: boolean;
@@ -19,6 +17,7 @@ export interface RecognitionHandlers {
   onFinal: (text: string) => void;
   onError: (code: string) => void;
   onEnd: () => void;
+  onStarted?: () => void;
 }
 
 export interface RecognitionHandle {
@@ -51,17 +50,49 @@ function recognitionConstructor(): RecognitionConstructor | null {
 }
 
 export function recognitionSupported(): boolean {
-  return recognitionConstructor() !== null;
+  return nativeSpeech() || recognitionConstructor() !== null;
 }
 
 export function synthesisSupported(): boolean {
   return typeof window !== "undefined" && "speechSynthesis" in window;
 }
 
+function localRecognition(locale:string,handlers:RecognitionHandlers): RecognitionHandle {
+  const token=crypto.getRandomValues(new Uint32Array(1))[0];
+  let request:Promise<void>|undefined;
+  let ended=false;
+  const end=(code?:string)=>{
+    if(ended) return;
+    ended=true;
+    if(code) handlers.onError(code);
+    else handlers.onEnd();
+  };
+  const stop=(discard:boolean)=>{
+    if(ended) return;
+    if(discard) ended=true;
+    // Wait for native registration so a quick cancel cannot be overtaken by start.
+    void request?.then(()=>dictation.end(token,discard)).catch(()=>end("start_failed"));
+  };
+  return {
+    start:()=>{
+      request=dictation.start(token,locale,({status,text})=>{
+        if(ended) return;
+        if(status===1){handlers.onStarted?.();return;}
+        if(status===0 && text) handlers.onFinal(text);
+        end(({2:"not-allowed",3:"audio-capture",4:"unavailable",5:"aborted",6:"no-speech"} as Record<number,string>)[status]);
+      });
+      void request.catch(()=>end("start_failed"));
+      return true;
+    },
+    stop:()=>stop(false),abort:()=>stop(true),
+  };
+}
+
 export function createRecognition(
   locale: string,
   handlers: RecognitionHandlers,
 ): RecognitionHandle | null {
+  if(nativeSpeech()) return localRecognition(locale,handlers);
   const Constructor = recognitionConstructor();
   if (!Constructor) return null;
   const recognition = new Constructor();
@@ -82,6 +113,7 @@ export function createRecognition(
     start: () => {
       try {
         recognition.start();
+        handlers.onStarted?.();
         return true;
       } catch {
         handlers.onError("start_failed");
@@ -108,22 +140,32 @@ export function createRecognition(
   };
 }
 
-export function speak(text: string, locale: string, onEnd?: () => void, onError?: () => void): boolean {
+let speechGeneration=0;
+export async function speak(text: string, locale: string, onEnd?: () => void, onError?: () => void): Promise<boolean> {
   if (!synthesisSupported() || !text.trim()) return false;
   const language = locale === "en" ? "en-US" : "zh-CN";
-  const localVoices = window.speechSynthesis.getVoices().filter((voice) => voice.localService);
+  stopSpeaking();
+  const generation=speechGeneration;
+  const local=()=>window.speechSynthesis.getVoices().filter((voice)=>voice.localService);
+  let localVoices=local();
+  // WKWebView initially reports zero voices, sometimes without voiceschanged.
+  for(let i=0;!localVoices.length && i<30;i++){
+    await new Promise<void>((resolve)=>window.setTimeout(resolve,80));
+    if(generation!==speechGeneration) return false;
+    localVoices=local();
+  }
   const voice = localVoices.find((voice) => voice.lang === language) ??
     localVoices.find((voice) => voice.lang.split("-")[0] === language.split("-")[0]);
   if (!voice) return false;
-  window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = voice.lang;
   utterance.voice = voice;
   utterance.rate = 1;
   utterance.onend = () => {
-    onEnd?.();
+    if(generation===speechGeneration) onEnd?.();
   };
   utterance.onerror = (event) => {
+    if(generation!==speechGeneration) return;
     if (event.error !== "canceled" && event.error !== "interrupted") onError?.();
     onEnd?.();
   };
@@ -136,6 +178,7 @@ export function speak(text: string, locale: string, onEnd?: () => void, onError?
 }
 
 export function stopSpeaking(): void {
+  speechGeneration++;
   if (!synthesisSupported()) return;
   window.speechSynthesis.cancel();
 }

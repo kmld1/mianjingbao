@@ -877,6 +877,13 @@ input[type="radio"] {
   color: var(--mjb-danger);
 }
 /* G4 业务页面布局 */
+.mjb-path-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--mjb-space-2);
+  align-items: center;
+}
+
 .mjb-business-toolbar {
   display: flex;
   flex-wrap: wrap;

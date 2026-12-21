@@ -1,5 +1,6 @@
 //! 业务服务层：G4–G7 的垂直切片服务。
 
+pub mod adaptive;
 pub mod agent;
 pub mod analysis;
 pub mod import_file;

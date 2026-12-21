@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { Dialog } from "@/components/ui/dialog";
+import { draftRegistry } from "@/app/draft-registry";
+import { workspaceSessionStore } from "@/app/workspace-session";
 import { PageHeader } from "@/components/ui/page-header";
 import { MetadataList } from "@/components/ui/metadata-list";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -10,6 +13,8 @@ import { DataTable } from "@/components/ui/data-table";
 import { localizedError, useI18n } from "@/i18n";
 import {
   businessIpc,
+  desktopFiles,
+  drainPreferenceWrites,
   isTauri,
   type BackupPreview,
   type BackupSummary,
@@ -19,6 +24,57 @@ import {
   type RestoreOutcome,
   type SwitchLibraryResult,
 } from "@/services/ipc";
+
+type PathProps = {
+  label: string;
+  wide?: boolean;
+  disabled: boolean;
+  kind: Parameters<typeof desktopFiles.choose>[0];
+  value: string;
+  change: (next: string) => void;
+};
+
+function PathField({label,wide,disabled,kind,value,change}: PathProps) {
+  const {t} = useI18n();
+  const [failed,setFailed] = useState(false);
+  const [choosing,setChoosing] = useState(false);
+  const choose = async () => {
+    setChoosing(true);
+    setFailed(false);
+    try {
+      const next = await desktopFiles.choose(kind);
+      if (next) change(next);
+    } catch {
+      setFailed(true);
+    } finally {
+      setChoosing(false);
+    }
+  };
+  return <Field label={label} wide={wide} error={failed ? t("desktop.selectFailed") : undefined}>
+    <div className="mjb-path-field">
+      <Input value={value} disabled={disabled || choosing} onChange={(e) => {setFailed(false); change(e.target.value);}} />
+      <Button onClick={() => void choose()} loading={choosing} disabled={disabled}
+        aria-label={label + " · " + t("desktop.choose")}>{t("desktop.choose")}</Button>
+    </div>
+  </Field>;
+}
+
+async function prepareTransition() {
+  const drafts = await draftRegistry.flushAll(draftRegistry.keys());
+  if (drafts.status === "blocked") throw new Error("Draft write blocked");
+  await Promise.all([workspaceSessionStore.drain(), drainPreferenceWrites()]);
+}
+
+// Release all references to the outgoing library, including cached tab state.
+// Only a fixed status key can cross the reload boundary.
+const resultKey = "mjb.library.result";
+const transitions = ["business.librarySwitched", "business.restoreDone", "business.importDone",
+  "desktop.switchWarning", "business.restoreWorkspaceFailed"] as const;
+function reloadAfterTransition(message: (typeof transitions)[number]) {
+  if (!("__TAURI_INTERNALS__" in window)) return;
+  try { sessionStorage.setItem(resultKey, message); } catch { /* storage is optional */ }
+  window.location.reload();
+}
 
 export function LibraryPage() {
   const { t } = useI18n();
@@ -51,6 +107,32 @@ export function LibraryPage() {
   const [librarySwitch, setLibrarySwitch] = useState(true);
   const [switchResult, setSwitchResult] = useState<SwitchLibraryResult | null>(null);
   const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
+
+  const [transfer,setTransfer] = useState<"copy" | "reset" | null>(null);
+  const pending = libraryBusy || restoreBusy || backupBusy || importing || previewBusy;
+  const clearRestoreConsent = () => {
+    setAllowReplace(false);
+    setRestoreCredentials(false);
+    setRestorePassphrase("");
+  };
+  const changeRestorePath = (value: string) => {
+    clearRestoreConsent();
+    setRestorePath(value);
+    setPreview(null);
+    setRestoreResult(null);
+  };
+  const switched = (result: SwitchLibraryResult) => {
+    setSwitchResult(result);
+    reloadAfterTransition(result.sessionRestored && result.registrySaved
+      ? "business.librarySwitched" : "desktop.switchWarning");
+  };
+  useEffect(() => {
+    try {
+      const key = transitions.find((k) => k === sessionStorage.getItem(resultKey));
+      if (key) setLibraryNotice(t(key));
+      sessionStorage.removeItem(resultKey);
+    } catch { /* storage is optional */ }
+  }, [t]);
 
   const load = useCallback(async () => {
     if (!isTauri()) {
@@ -94,8 +176,10 @@ export function LibraryPage() {
       unlisten = null;
     }
     try {
+      await prepareTransition();
       const result = await businessIpc.library.importLegacy(sourcePath, reportsDir, true);
       setOutcome(result);
+      reloadAfterTransition("business.importDone");
       setImportProgress({ percent: 100, stage: "done" });
       await load();
     } catch (caught) {
@@ -103,6 +187,7 @@ export function LibraryPage() {
     } finally {
       unlisten?.();
       setImporting(false);
+      setConfirm(false);
     }
   };
 
@@ -121,10 +206,13 @@ export function LibraryPage() {
       setError(localizedError(caught, t("business.saveFailed")));
     } finally {
       setBackupBusy(false);
+      setBackupPassphrase("");
+      setIncludeCredentials(false);
     }
   };
 
   const loadPreview = async () => {
+    clearRestoreConsent();
     setPreviewBusy(true);
     setError(null);
     setPreview(null);
@@ -139,17 +227,22 @@ export function LibraryPage() {
   };
 
   const restoreBackup = async () => {
+    if (!preview || !allowReplace || pending) return;
     setRestoreBusy(true);
     setError(null);
     setRestoreResult(null);
     try {
+      await prepareTransition();
       const result = await businessIpc.library.restoreBackup({
+        expectedManifest: preview.manifestSha256,
         backupPath: restorePath,
         allowReplace,
         passphrase: restoreCredentials ? restorePassphrase : undefined,
         restoreCredentials,
       });
       setRestoreResult(result);
+      if (result.switchedCurrentLibrary) reloadAfterTransition(result.workspaceRestoreError
+        ? "business.restoreWorkspaceFailed" : "business.restoreDone");
       await load();
       if (result.workspaceRestoreError) {
         setError(t("business.restoreWorkspaceFailed"));
@@ -158,6 +251,38 @@ export function LibraryPage() {
       setError(localizedError(caught, t("business.restoreFailed")));
     } finally {
       setRestoreBusy(false);
+      clearRestoreConsent();
+      setPreview(null);
+    }
+  };
+
+  const transferLibrary = async () => {
+    if (!transfer || pending) return;
+    const copy = transfer === "copy";
+    setTransfer(null);
+    setLibraryBusy(true);
+    setLibraryNotice(null);
+    setError(null);
+    setBackupResult(null);
+    let archived = false;
+    try {
+      await prepareTransition();
+      const archive = await businessIpc.library.createBackup({destPath: backupPath, includeCredentials: false});
+      archived = true;
+      setBackupResult(archive);
+      const input = {name:libraryName, path:libraryPath, switchTo:true};
+      if (copy) {
+        await businessIpc.library.restoreBackup({backupPath:archive.path, targetDir:libraryPath,
+          expectedManifest:archive.manifestSha256, allowReplace:false, restoreCredentials:false});
+      }
+      const result = copy ? await businessIpc.library.register(input) : await businessIpc.library.create(input);
+      if (result.switchResult) switched(result.switchResult);
+      else setLibraryNotice(result.warnings.join(" ") || t("business.librarySwitchFailed"));
+      await load();
+    } catch (caught) {
+      setLibraryNotice([archived && t("desktop.backupKept"), localizedError(caught,t("desktop.transferFailed"))].filter(Boolean).join(" "));
+    } finally {
+      setLibraryBusy(false);
     }
   };
 
@@ -166,6 +291,7 @@ export function LibraryPage() {
     setLibraryNotice(null);
     setSwitchResult(null);
     try {
+      if (librarySwitch) await prepareTransition();
       const input = {
         name: libraryName,
         path: libraryPath,
@@ -182,7 +308,7 @@ export function LibraryPage() {
             ? t("business.libraryCreated")
             : t("business.libraryRegistered"),
       );
-      if (result.switchResult) setSwitchResult(result.switchResult);
+      if (result.switchResult) switched(result.switchResult);
       await load();
     } catch (caught) {
       setLibraryNotice(localizedError(caught, t("business.saveFailed")));
@@ -197,8 +323,9 @@ export function LibraryPage() {
     setSwitchResult(null);
     setError(null);
     try {
+      await prepareTransition();
       const result = await businessIpc.library.switchTo(id);
-      setSwitchResult(result);
+      switched(result);
       await load();
     } catch (caught) {
       setError(localizedError(caught, t("business.librarySwitchFailed")));
@@ -211,6 +338,29 @@ export function LibraryPage() {
     <div className="mjb-page">
       <PageHeader title={t("library.title")} description={t("library.description")} />
 
+      {(libraryBusy || restoreBusy) && (
+        <Dialog open title={t("desktop.loadWorkspace")} onClose={() => {}}>
+          <progress aria-label={t("desktop.loadWorkspace")} />
+        </Dialog>
+      )}
+      {transfer && (
+        <Dialog open title={t(transfer === "copy" ? "desktop.copyLibrary" : "desktop.resetLibrary")}
+          description={t(transfer === "copy" ? "desktop.copyConfirm" : "desktop.resetConfirm")}
+          onClose={() => setTransfer(null)}
+          footer={<>
+            <Button onClick={() => setTransfer(null)}>{t("common.cancel")}</Button>
+            <Button variant="primary" onClick={() => void transferLibrary()}>
+              {t(transfer === "copy" ? "desktop.copyLibrary" : "desktop.resetLibrary")}
+            </Button>
+          </>}>
+          <MetadataList items={[
+            {label:t("business.libraryActive"), value:status?.libraryDirectory ?? ""},
+            {label:t("business.backupPath"), value:backupPath,mono:true},
+            {label:t("business.libraryName"), value:libraryName},
+            {label:t("business.libraryPath"), value:libraryPath,mono:true},
+          ]} />
+        </Dialog>
+      )}
       {!isTauri() ? (
         <EmptyState title={t("common.offline")} description={t("errors.notInDesktop")} />
       ) : loading ? (
@@ -266,7 +416,7 @@ export function LibraryPage() {
                   { key: "actions", header: t("table.actions"), render: (library) => !library.active && (
                         <Button
                           size="sm"
-                          disabled={!library.available || libraryBusy}
+                          disabled={!library.available || pending}
                           onClick={() => void switchLibrary(library.id)}
                         >
                           {t("business.librarySwitch")}
@@ -283,9 +433,8 @@ export function LibraryPage() {
               <Field label={t("business.libraryName")}>
                 <Input value={libraryName} onChange={(event) => setLibraryName(event.target.value)} />
               </Field>
-              <Field label={t("business.libraryPath")} wide>
-                <Input value={libraryPath} onChange={(event) => setLibraryPath(event.target.value)} />
-              </Field>
+              <PathField label={t("business.libraryPath")} wide kind="folder" value={libraryPath}
+                change={setLibraryPath} disabled={pending} />
               <label>
                 <input
                   type="checkbox"
@@ -298,7 +447,7 @@ export function LibraryPage() {
                 <Button
                   variant="primary"
                   loading={libraryBusy}
-                  disabled={!libraryName.trim() || !libraryPath.trim()}
+                  disabled={pending || !libraryName.trim() || !libraryPath.trim()}
                   onClick={() => void runLibraryMutation("create")}
                 >
                   {t("business.libraryCreate")}
@@ -306,7 +455,7 @@ export function LibraryPage() {
                 <Button
                   variant="secondary"
                   loading={libraryBusy}
-                  disabled={!libraryPath.trim()}
+                  disabled={pending || !libraryPath.trim()}
                   onClick={() => void runLibraryMutation("register")}
                 >
                   {t("business.libraryRegister")}
@@ -353,12 +502,10 @@ export function LibraryPage() {
             <h2 id="library-import" className="mjb-section-title">{t("business.libraryImport")}</h2>
             <p className="mjb-note">{t("business.libraryImportDescription")}</p>
             <div className="mjb-business-form">
-              <Field label={t("business.sourcePath")}>
-                <Input value={sourcePath} onChange={(event) => setSourcePath(event.target.value)} />
-              </Field>
-              <Field label={t("business.reportsPath")}>
-                <Input value={reportsDir} onChange={(event) => setReportsDir(event.target.value)} />
-              </Field>
+              <PathField label={t("business.sourcePath")} kind="legacy" value={sourcePath}
+                change={(v) => { setConfirm(false); setSourcePath(v); }} disabled={pending} />
+              <PathField label={t("business.reportsPath")} kind="folder" value={reportsDir}
+                change={(v) => { setConfirm(false); setReportsDir(v); }} disabled={pending} />
               <label>
                 <input type="checkbox" checked={confirm} onChange={(event) => setConfirm(event.target.checked)} />{" "}
                 {t("business.importConfirm")}
@@ -367,7 +514,7 @@ export function LibraryPage() {
                 <Button
                   variant="primary"
                   loading={importing}
-                  disabled={!confirm || !sourcePath.trim() || !reportsDir.trim()}
+                  disabled={pending || !confirm || !sourcePath.trim() || !reportsDir.trim()}
                   onClick={() => void runImport()}
                 >
                   {t("business.import")}
@@ -408,14 +555,13 @@ export function LibraryPage() {
             <h2 id="library-backup" className="mjb-section-title">{t("business.backupTitle")}</h2>
             <p className="mjb-note">{t("business.backupDescription")}</p>
             <div className="mjb-business-form">
-              <Field label={t("business.backupPath")}>
-                <Input value={backupPath} onChange={(event) => setBackupPath(event.target.value)} />
-              </Field>
+              <PathField label={t("business.backupPath")} kind="backup" value={backupPath}
+                change={(v) => { setBackupPassphrase(""); setIncludeCredentials(false); setBackupPath(v); setBackupResult(null); }} disabled={pending} />
               <label>
                 <input
                   type="checkbox"
                   checked={includeCredentials}
-                  onChange={(event) => setIncludeCredentials(event.target.checked)}
+                  onChange={(event) => {setIncludeCredentials(event.target.checked); setBackupPassphrase("");}}
                 />{" "}
                 {t("business.backupIncludeCredentials")}
               </label>
@@ -435,13 +581,25 @@ export function LibraryPage() {
                 <Button
                   variant="primary"
                   loading={backupBusy}
-                  disabled={!backupPath.trim() || (includeCredentials && backupPassphrase.length < 8)}
+                  disabled={pending || !backupPath.trim() || (includeCredentials && backupPassphrase.length < 8)}
                   onClick={() => void createBackup()}
                 >
                   {t("business.backupCreate")}
                 </Button>
               </div>
             </div>
+            <details className="mjb-fold">
+              <summary>{t("desktop.transferTitle")}</summary>
+              <p className="mjb-note">{t("desktop.transferHint")}</p>
+              <div className="mjb-business-toolbar">
+                {(["copy", "reset"] as const).map((mode) => (
+                  <Button key={mode} disabled={pending || !status || includeCredentials || !libraryPath.trim() || !libraryName.trim() || !backupPath.trim()}
+                    onClick={() => setTransfer(mode)}>
+                    {t(mode === "copy" ? "desktop.copyLibrary" : "desktop.resetLibrary")}
+                  </Button>
+                ))}
+              </div>
+            </details>
             {backupResult && (
               <div aria-live="polite">
                 <p className="mjb-note" role="status">{t("business.backupDone")}</p>
@@ -464,16 +622,15 @@ export function LibraryPage() {
 
           <section className="mjb-section" aria-labelledby="library-restore">
             <h2 id="library-restore" className="mjb-section-title">{t("business.restoreTitle")}</h2>
-            <p className="mjb-note" data-tone="warning">{t("business.restoreDescription")}</p>
+            <p className="mjb-note" data-tone="warning">{t("business.restoreDescription")} {t("desktop.restorePrivacy")}</p>
             <div className="mjb-business-form">
-              <Field label={t("business.restorePath")}>
-                <Input value={restorePath} onChange={(event) => setRestorePath(event.target.value)} />
-              </Field>
+              <PathField label={t("business.restorePath")} kind="restore" value={restorePath}
+                change={changeRestorePath} disabled={pending} />
               <div className="mjb-business-toolbar">
                 <Button
                   variant="secondary"
                   loading={previewBusy}
-                  disabled={!restorePath.trim()}
+                  disabled={pending || !restorePath.trim()}
                   onClick={() => void loadPreview()}
                 >
                   {t("business.restorePreview")}
@@ -497,6 +654,7 @@ export function LibraryPage() {
               <label>
                 <input
                   type="checkbox"
+                  disabled={pending || !preview}
                   checked={allowReplace}
                   onChange={(event) => setAllowReplace(event.target.checked)}
                 />{" "}
@@ -505,8 +663,9 @@ export function LibraryPage() {
               <label>
                 <input
                   type="checkbox"
+                  disabled={pending || !preview?.credentialsIncluded}
                   checked={restoreCredentials}
-                  onChange={(event) => setRestoreCredentials(event.target.checked)}
+                  onChange={(event) => {setRestoreCredentials(event.target.checked); setRestorePassphrase("");}}
                 />{" "}
                 {t("business.restoreCredentials")}
               </label>
@@ -523,7 +682,7 @@ export function LibraryPage() {
                 <Button
                   variant="danger"
                   loading={restoreBusy}
-                  disabled={!preview || !allowReplace}
+                  disabled={pending || !preview || !allowReplace || (restoreCredentials && !restorePassphrase)}
                   onClick={() => void restoreBackup()}
                 >
                   {t("business.restoreAction")}

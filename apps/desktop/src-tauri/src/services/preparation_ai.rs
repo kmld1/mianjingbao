@@ -449,6 +449,7 @@ fn options(task_type: &str) -> GenerateOptions {
         temperature: Some(0.3),
         thinking: false,
         model_tier: "flash".into(),
+        history_revision: None,
     }
 }
 

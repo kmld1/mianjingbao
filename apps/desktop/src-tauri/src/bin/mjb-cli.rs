@@ -170,6 +170,7 @@ async fn restore(
             std::path::Path::new(backup_path),
             &target,
             &RestoreOptions {
+                expected_manifest: None,
                 passphrase: None,
                 restore_credentials: false,
                 allow_replace,

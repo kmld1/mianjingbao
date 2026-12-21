@@ -1,0 +1,16 @@
+{
+  "app": {
+    "windows": [{
+      "label": "main", "title": "面经宝",
+      "width": 1150, "height": 760, "minWidth": 600, "minHeight": 480,
+      "center": true, "resizable": true, "decorations": true,
+      "titleBarStyle": "Overlay", "hiddenTitle": true,
+      "trafficLightPosition": { "x": 14, "y": 14 },
+      "backgroundColor": "#f8f7f4", "dragDropEnabled": false
+    }]
+  },
+  "bundle": {
+    "targets": ["app", "dmg"],
+    "macOS": { "minimumSystemVersion": "14.0", "signingIdentity": "-" }
+  }
+}

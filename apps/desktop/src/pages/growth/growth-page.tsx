@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { CoachPanel } from "@/coach/coach-panel";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "@/components/ui/empty-state";
 import { MetadataList } from "@/components/ui/metadata-list";
 import { localizedError, useI18n } from "@/i18n";
-import { levelLabel, memoryLayerLabel, skillLabel, statusLabel } from "@/i18n/labels";
+import { levelLabel, skillLabel } from "@/i18n/labels";
 import {
   businessIpc,
   extendedIpc,
@@ -16,7 +17,6 @@ import {
   type AiSettings,
   type CareerGoal,
   type GrowthSnapshot,
-  type MemoryItem,
   type SaveCareerGoalInput,
   type SkillRow,
   type WeaknessAssessment,
@@ -46,7 +46,7 @@ type CoachReply = {
 export function GrowthPage() {
   const { t } = useI18n();
   const [skills, setSkills] = useState<SkillRow[]>([]);
-  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const coachRequest=useRef<string|null>(null);
   const [settings, setSettings] = useState<AiSettings | null>(null);
   const [providerId, setProviderId] = useState("");
   const [goal, setGoal] = useState("");
@@ -54,8 +54,6 @@ export function GrowthPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [correctTarget, setCorrectTarget] = useState<MemoryItem | null>(null);
-  const [correction, setCorrection] = useState("");
   const [snapshots, setSnapshots] = useState<GrowthSnapshot[]>([]);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [comparison, setComparison] = useState<Record<string, unknown> | null>(null);
@@ -73,15 +71,13 @@ export function GrowthPage() {
     }
     setLoading(true);
     try {
-      const [skillList, memoryList, aiSettings, snapshotList, goalList] = await Promise.all([
+      const [skillList, aiSettings, snapshotList, goalList] = await Promise.all([
         extendedIpc.training.skills(),
-        extendedIpc.memory.list(),
         businessIpc.ai.settings(),
         extendedIpc.training.snapshots(),
         businessIpc.career.goals(),
       ]);
       setSkills(skillList);
-      setMemories(memoryList);
       setSettings(aiSettings);
       setSnapshots(snapshotList);
       setCareerGoals(goalList);
@@ -100,17 +96,32 @@ export function GrowthPage() {
     void load();
   }, [load]);
 
+  const stopCoach = useCallback(() => {
+    const request=coachRequest.current;
+    coachRequest.current=null;
+    if(request) void businessIpc.analyses.cancel(request).catch((e)=>setError(messageOf(e,t("business.saveFailed"))));
+    setBusy(false);
+  },[t]);
+  useEffect(()=>{
+    const invalidate=()=>{stopCoach();setCoach(null);setWeakness(null);};
+    window.addEventListener("mjb:coach-changed",invalidate);
+    return ()=>{window.removeEventListener("mjb:coach-changed",invalidate);stopCoach();};
+  },[stopCoach]);
+
   const runCoach = async () => {
+    if(coachRequest.current) return;
+    const request=crypto.randomUUID();
+    coachRequest.current=request;
     setBusy(true);
     setError(null);
+    setCoach(null);
     try {
-      const reply = (await extendedIpc.agent.coach(providerId, goal)) as CoachReply;
-      setCoach(reply);
-      await load();
+      const reply = (await extendedIpc.agent.coach(providerId, goal,request)) as CoachReply;
+      if(coachRequest.current===request) setCoach(reply);
     } catch (caught) {
-      setError(messageOf(caught, t("business.analysisFailed")));
+      if(coachRequest.current===request) setError(messageOf(caught, t("business.analysisFailed")));
     } finally {
-      setBusy(false);
+      if(coachRequest.current===request){coachRequest.current=null;setBusy(false);}
     }
   };
 
@@ -162,18 +173,6 @@ export function GrowthPage() {
       setError(messageOf(caught, t("business.saveFailed")));
     } finally {
       setGoalBusy(false);
-    }
-  };
-
-  const memoryAction = async (action: () => Promise<unknown>) => {
-    setError(null);
-    try {
-      await action();
-      await load();
-      return true;
-    } catch (caught) {
-      setError(messageOf(caught, t("business.saveFailed")));
-      return false;
     }
   };
 
@@ -229,6 +228,11 @@ export function GrowthPage() {
       ) : (
         <>
           {error && <p className="mjb-note" data-tone="danger" role="alert">{error}</p>}
+
+          <section className="mjb-section" aria-labelledby="growth-memory">
+            <h2 id="growth-memory" className="mjb-section-title">{t("desktop.coachMemory")}</h2>
+            <CoachPanel/>
+          </section>
 
           <section className="mjb-section" aria-labelledby="growth-skills">
             <h2 id="growth-skills" className="mjb-section-title">{t("business.growthTitle")}</h2>
@@ -521,89 +525,6 @@ export function GrowthPage() {
             )}
           </section>
 
-          <section className="mjb-section" aria-labelledby="growth-memory">
-            <h2 id="growth-memory" className="mjb-section-title">{t("business.memoryTitle")}</h2>
-            <p className="mjb-note">{t("business.memoryDescription")}</p>
-            {memories.length === 0 ? (
-              <p className="mjb-business-muted">{t("business.memoryEmpty")}</p>
-            ) : (
-              <ul className="mjb-ui-list">
-                {memories.map((memory) => (
-                  <li className="mjb-ui-list-item" key={memory.id}>
-                    <div>
-                      <strong>{memory.content}</strong>
-                      <p className="mjb-business-muted">
-                        {memoryLayerLabel(t, memory.layer)} · {statusLabel(t, memory.status)} · {memory.evidenceCount} {t("business.coachEvidence")}
-                        {memory.userConfirmed ? " · confirmed" : ""}
-                      </p>
-                    </div>
-                    <div className="mjb-business-actions">
-                      {memory.status === "candidate" && (
-                        <Button
-                          size="sm"
-                          onClick={() => void memoryAction(() => extendedIpc.memory.confirm(memory.id))}
-                        >
-                          {t("business.memoryConfirm")}
-                        </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        onClick={() => {
-                          setCorrectTarget(memory);
-                          setCorrection(memory.content);
-                        }}
-                      >
-                        {t("business.memoryCorrect")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => void memoryAction(() => extendedIpc.memory.pause(memory.id))}
-                      >
-                        {t("business.memoryPause")}
-                      </Button>
-                      {(memory.status === "candidate" || memory.status === "confirmed") && (
-                        <Button size="sm" variant="ghost"
-                          onClick={() => void memoryAction(() => extendedIpc.memory.dispute(memory.id))}>
-                          {t("business.memoryExclude")}
-                        </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        onClick={() => void memoryAction(() => extendedIpc.memory.remove(memory.id))}
-                      >
-                        {t("business.memoryDelete")}
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {correctTarget && (
-              <div className="mjb-business-form">
-                <Field label={t("business.memoryCorrect")}>
-                  <Input value={correction} onChange={(event) => setCorrection(event.target.value)} />
-                </Field>
-                <div className="mjb-business-toolbar">
-                  <Button
-                    variant="primary"
-                    onClick={() =>
-                      void memoryAction(() => extendedIpc.memory.correct(correctTarget.id, correction)).then((saved) => {
-                        if (saved) setCorrectTarget(null);
-                      })
-                    }
-                  >
-                    {t("business.save")}
-                  </Button>
-                  <Button variant="ghost" onClick={() => setCorrectTarget(null)}>
-                    {t("business.cancel")}
-                  </Button>
-                </div>
-              </div>
-            )}
-          </section>
-
           <section className="mjb-section" aria-labelledby="growth-coach">
             <h2 id="growth-coach" className="mjb-section-title">{t("business.coachTitle")}</h2>
             <p className="mjb-note">{t("business.coachDescription")}</p>
@@ -628,6 +549,7 @@ export function GrowthPage() {
                 <Button variant="primary" loading={busy} onClick={() => void runCoach()}>
                   {t("business.coachAsk")}
                 </Button>
+                {busy && <Button onClick={stopCoach}>{t("common.cancel")}</Button>}
               </div>
             </div>
             {coach && (

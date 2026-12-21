@@ -69,6 +69,10 @@ vi.mock("@/services/ipc", () => ({
   isTauri: () => true,
   IpcError: class IpcError extends Error {},
   businessIpc: {
+    drafts: {
+      get: vi.fn().mockResolvedValue(null),
+      save: vi.fn().mockResolvedValue({version: 1}),
+    },
     ai: {
       settings: async () => ({
         mode: "local_only",
@@ -219,5 +223,7 @@ it("routes role task sessions to the dedicated rubric and shows the evidence car
   );
   await screen.findByText("缺少同期对照");
   expect(businessIpc.assets.evaluateRoleTask).toHaveBeenCalledTimes(1);
+  expect(businessIpc.drafts.save).toHaveBeenCalledWith("training", "role-1",
+    expect.objectContaining({answer: "我先拆分渠道并做 cohort 对照。"}), undefined);
   expect(extendedIpc.training.evaluate).not.toHaveBeenCalled();
 });

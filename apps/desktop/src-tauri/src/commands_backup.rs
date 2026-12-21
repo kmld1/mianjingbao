@@ -23,6 +23,7 @@ pub struct CreateBackupInput {
 #[serde(rename_all = "camelCase")]
 pub struct RestoreBackupInput {
     pub backup_path: String,
+    pub expected_manifest: String,
     #[serde(default)]
     pub target_dir: Option<String>,
     #[serde(default)]
@@ -93,6 +94,7 @@ pub async fn restore_library_backup(
     input: RestoreBackupInput,
 ) -> Result<backup::RestoreOutcome, AppError> {
     let _transition = state.library_transition.lock().await;
+    state.require_idle()?;
     if input.backup_path.trim().is_empty() {
         return Err(AppError::validation("请选择备份文件。"));
     }
@@ -109,11 +111,19 @@ pub async fn restore_library_backup(
     if !target.is_absolute() {
         return Err(AppError::validation("恢复目标必须是绝对路径。"));
     }
+    if input.target_dir.is_some() {
+        let location = crate::db::canonical_library_location(&target)?;
+        crate::commands_library::ensure_separate(&state, &location)?;
+        if input.allow_replace || state.registry_snapshot()?.find_by_path(&location).is_some() {
+            return Err(AppError::conflict("迁移只能选择未登记的空目录。"));
+        }
+    }
     let mut outcome = manager
         .restore_backup(
             std::path::Path::new(&input.backup_path),
             &target,
             &backup::RestoreOptions {
+                expected_manifest: Some(input.expected_manifest),
                 passphrase: input.passphrase.map(zeroize::Zeroizing::new),
                 restore_credentials: input.restore_credentials,
                 allow_replace: input.allow_replace,

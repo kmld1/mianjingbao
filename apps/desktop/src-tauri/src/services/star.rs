@@ -115,6 +115,7 @@ pub async fn generate_star_with(
         temperature: Some(0.3),
         thinking: false,
         model_tier: "flash".into(),
+        history_revision: None,
     };
     let (output, _meta) = generate_json_with(
         llm,

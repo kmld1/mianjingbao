@@ -120,8 +120,13 @@ vi.mock("@/services/ipc", async (importOriginal) => {
         }
       },
     },
+    coachIpc: {
+      ...actual.coachIpc,
+      view: async () => ({libraryId: "test", enabled: false, caseId: "", plan: {}, preferences: {}, methods: [], facts: [], evidence: [], scheduled: [], recent: [], memoryIds: []}),
+    },
     businessIpc: {
       ...actual.businessIpc,
+      cases: { ...actual.businessIpc.cases, list: async () => [] },
       objects: {
         resolve: async (kind: string, entityId: string) => ({
           status: "STORAGE_UNAVAILABLE",

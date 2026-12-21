@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCoach, selectCase, refreshCoach } from "@/coach/use-coach";
+import { EvidenceLinks } from "@/coach/recommendation";
 import { draftRegistry } from "@/app/draft-registry";
 import { DraftWriteQueue } from "./draft-write-queue";
 import { Link, useNavigate } from "react-router-dom";
@@ -105,6 +107,7 @@ function perQuestionItems(value: unknown): PerQuestionView[] {
 }
 
 interface EditorState {
+  importId?: string;
   kind: "resume" | "jd";
   id?: string;
   title: string;
@@ -138,7 +141,7 @@ const emptyJd = (): EditorState => ({
 });
 
 function draftEntity(editor: EditorState): string {
-  return editor.id ?? "new";
+  return editor.id ?? editor.importId ?? "new";
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -148,6 +151,8 @@ function errorMessage(error: unknown, fallback: string): string {
 export function RolePreparationPage() {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
+  const coach = useCoach();
+  const [drag, setDrag] = useState(false);
   const [tab, setTab] = useState<Tab>("resumes");
   const [includeDeleted, setIncludeDeleted] = useState(false);
   const [resumes, setResumes] = useState<ResumeSummary[]>([]);
@@ -219,8 +224,8 @@ export function RolePreparationPage() {
   }, [load]);
 
   useEffect(() => {
-    if (!selectedResume && resumes.length > 0) setSelectedResume(resumes[0].id);
-    if (!selectedJd && jds.length > 0) setSelectedJd(jds[0].id);
+    if (!resumes.some(r => r.id === selectedResume && !r.deletedAt)) setSelectedResume(resumes.find(r => !r.deletedAt)?.id || "");
+    if (!jds.some(j => j.id === selectedJd && !j.deletedAt)) setSelectedJd(jds.find(j => !j.deletedAt)?.id || "");
     if (!selectedProvider && aiSettings?.providers.length) {
       setSelectedProvider(aiSettings.activeProvider ?? aiSettings.providers[0].providerId);
     }
@@ -292,22 +297,32 @@ export function RolePreparationPage() {
     return btoa(binary);
   };
 
-  const importFile = async (file: File) => {
+  const importFile = async (file: File, kind = importKind) => {
+    if (importBusy || queue.current || opening.current) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setFormError(t("desktop.theFileLimitIs10"));
+      return;
+    }
+    opening.current = true;
     setImportBusy(true);
     setImportNotice(null);
     setFormError(null);
     try {
-      const parsed = await businessIpc.importFile.bytes(file.name, toBase64(await file.arrayBuffer()));
+      const bytes = await file.arrayBuffer();
+      const parsed = await businessIpc.importFile.bytes(file.name, toBase64(bytes));
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const importId = "import-" + Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
       const title = parsed.fileName.replace(/\.[^.]+$/, "") || parsed.fileName;
       await restoreEditor(
-        importKind === "resume"
-          ? { ...emptyResume(), title, content: parsed.text }
-          : { ...emptyJd(), title, position: title, content: parsed.text },
+        kind === "resume"
+          ? { ...emptyResume(), importId, title, content: parsed.text }
+          : { ...emptyJd(), importId, title, position: title, content: parsed.text },
       );
       if (parsed.truncated) setImportNotice(t("business.importTruncated"));
     } catch (caught) {
       setFormError(errorMessage(caught, t("business.importFailed")));
     } finally {
+      opening.current = false;
       setImportBusy(false);
     }
   };
@@ -321,15 +336,18 @@ export function RolePreparationPage() {
   const editorOpen = Boolean(editor);
   useLayoutEffect(() => {
     if (!editorOpen) return;
-    const unregister = draftRegistry.register("section:analysis", async () => {
-      if (committing.current) return { status: "blocked" };
+    const flush = async () => {
+      if (committing.current) return { status: "blocked" } as const;
       window.clearTimeout(draftTimer.current);
       const wrote = await queue.current?.flush();
-      return { status: wrote ? "saved" : "clean" };
-    });
+      return {status: wrote ? "saved" : "clean"} as const;
+    };
+    const unregister = draftRegistry.register("section:analysis", flush);
+    const leaving = draftRegistry.register("section:preparation", flush);
     return () => {
       window.clearTimeout(draftTimer.current);
       unregister();
+      leaving();
     };
   }, [editorOpen]);
 
@@ -387,11 +405,12 @@ export function RolePreparationPage() {
             expectedUpdatedAt: editor.updatedAt ?? null,
           });
         } else {
-          await businessIpc.resumes.create({
+          const created = await businessIpc.resumes.create({
             title: editor.title,
             content: editor.content,
             isDefault: resumes.length === 0,
           });
+          setSelectedResume(created.id);
         }
       } else if (editor.id) {
         await businessIpc.jobDescriptions.update({
@@ -404,13 +423,14 @@ export function RolePreparationPage() {
           expectedUpdatedAt: editor.updatedAt ?? null,
         });
       } else {
-        await businessIpc.jobDescriptions.create({
+        const created = await businessIpc.jobDescriptions.create({
           company: editor.company,
           position: editor.position,
           location: editor.location || null,
           category: editor.category || "general",
           content: editor.content,
         });
+        setSelectedJd(created.id);
       }
       const draftVersion = queue.current?.persistedVersion;
       queue.current = null;
@@ -476,14 +496,16 @@ export function RolePreparationPage() {
           expectedUpdatedAt: caseEditor.updatedAt ?? null,
         });
       } else {
-        await businessIpc.cases.create({
+        const created = await businessIpc.cases.create({
           resumeId: caseEditor.resumeId || null,
           jdId: caseEditor.jdId || null,
           company: caseEditor.company,
           role: caseEditor.role,
         });
+        await selectCase(created.id);
       }
       setCaseEditor(null);
+      refreshCoach();
       await load();
     } catch (caught) {
       setCaseFormError(errorMessage(caught, t("business.saveFailed")));
@@ -513,7 +535,15 @@ export function RolePreparationPage() {
     setAnalysis(null);
     setReportId(null);
     try {
+      const jd = jds.find(item => item.id === selectedJd && !item.deletedAt);
+      if (!jd) throw new Error(t("business.needSelection"));
+      const linked = cases.filter(item => !item.deletedAt && item.resumeId === selectedResume && item.jdId === selectedJd);
+      const target = linked.find(item => item.id === coach.data?.caseId) ?? linked[0] ??
+        await businessIpc.cases.create({company: jd.company, role: jd.position, resumeId: selectedResume, jdId: selectedJd});
+      if (!linked.length) setCases(items => [target, ...items]);
+      if (target.id !== coach.data?.caseId) await selectCase(target.id);
       const result = await businessIpc.analyses.run({
+        caseId: target.id,
         requestId: id,
         resumeId: selectedResume,
         jdId: selectedJd,
@@ -585,7 +615,23 @@ ${drill.detail}` : ""}`,
   const saveStatus: InlineStatusKind = saving ? "saving" : formError ? "failed" : "idle";
 
   return (
-    <div className="mjb-page">
+    <div className={"mjb-page" + (drag ? " mjb-role-drag" : "")}
+      onDragOver={event => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        if (tab === "resumes" || tab === "jds") setDrag(true);
+      }}
+      onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDrag(false); }}
+      onDrop={event => {
+        event.preventDefault();
+        setDrag(false);
+        if (tab !== "resumes" && tab !== "jds") return;
+        if (event.dataTransfer.files.length !== 1) {
+          setFormError(t("desktop.dropOneDocumentAtA"));
+          return;
+        }
+        void importFile(event.dataTransfer.files[0], tab === "jds" ? "jd" : "resume");
+      }}>
       <input
         ref={fileInputRef}
         type="file"
@@ -601,6 +647,10 @@ ${drill.detail}` : ""}`,
         title={t("business.preparationTitle")}
         description={t("business.preparationDescription")}
       />
+      {(tab === "resumes" || tab === "jds") && <p className="mjb-drop-label">
+        {t("desktop.dropADocumentHereAnd")} TXT · Markdown · DOCX · PDF
+      </p>}
+      {coach.error && <p role="alert" className="mjb-note" data-tone="danger">{coach.error}</p>}
       {formError && !editor && (
         <p className="mjb-note" data-tone="danger" role="alert">{formError}</p>
       )}
@@ -799,6 +849,10 @@ ${drill.detail}` : ""}`,
                             </Button>
                           ) : (
                             <>
+                              <Button size="sm" disabled={coach.busy || coach.data?.caseId === item.id}
+                                onClick={() => void coach.act({type: "select"}, item.id)}>
+                                {coach.data?.caseId === item.id ? (t("desktop.current")) : (t("desktop.setCurrent"))}
+                              </Button>
                               <Button
                                 size="sm"
                                 onClick={() => {
@@ -868,6 +922,7 @@ ${drill.detail}` : ""}`,
                     />
                   </Field>
                   <div className="mjb-business-toolbar">
+                    <p className="mjb-coach-hint">{t("desktop.analysisUsesTheMatchingRole")}</p>
                     <Button variant="primary" loading={running} onClick={() => void runAnalysis()} disabled={!selectedResume || !selectedJd}>
                       {running ? t("business.running") : t("business.runAnalysis")}
                     </Button>
@@ -887,6 +942,8 @@ ${drill.detail}` : ""}`,
               {analysis && (
                 <div className="mjb-business-result" aria-live="polite">
                   <h3 className="mjb-section-title">{t("business.analysisDone")}</h3>
+                  <Button onClick={() => navigate("/mock-interview")}>{t("desktop.practiceThisRole")}</Button>
+                  {coach.data && coach.data.caseId === analysis.caseId && <EvidenceLinks view={coach.data} />}
                   <p className="mjb-business-score">{analysis.overallScore} <span className="mjb-business-muted">/ 100</span></p>
                   <p className="mjb-business-muted">
                     {t("business.model")}：{analysis.modelProviderId} / {analysis.modelName} ·{" "}

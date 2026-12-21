@@ -2,6 +2,9 @@
 identifier = "allow-business-data"
 description = "Allow local business data, AI provider, library, interview, training and memory commands in the main webview. No shell, arbitrary file or arbitrary network access."
 commands.allow = [
+  "begin_dictation", "end_dictation",
+  "pick_local_path", "export_markdown", "reveal_report",
+  "coach_sources", "coach_view", "private_practice", "coach_memories", "coach_action", "provider_purposes",
   "list_resumes",
   "get_resume",
   "create_resume",

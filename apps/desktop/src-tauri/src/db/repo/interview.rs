@@ -215,6 +215,20 @@ pub async fn list(pool: &SqlitePool, limit: i64) -> Result<Vec<InterviewSession>
 }
 
 pub async fn create(pool: &SqlitePool, input: &NewSession) -> Result<InterviewSession, AppError> {
+    create_with_opening(pool, input, None).await
+}
+
+pub struct Opening<'a> {
+    pub question: &'a str,
+    pub provider: &'a str,
+    pub model: &'a str,
+    pub prompt: &'a str,
+}
+pub async fn create_with_opening(
+    pool: &SqlitePool,
+    input: &NewSession,
+    opening: Option<Opening<'_>>,
+) -> Result<InterviewSession, AppError> {
     if !(1..=20).contains(&input.total_rounds) {
         return Err(AppError::validation("面试轮次必须在 1–20 之间。"));
     }
@@ -223,6 +237,7 @@ pub async fn create(pool: &SqlitePool, input: &NewSession) -> Result<InterviewSe
     }
     let id = uuid::Uuid::new_v4().to_string();
     let now = now_iso();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(map_sqlx)?;
     sqlx::query(
         "INSERT INTO interview_session(id, owner_id, case_id, target_role, jd_summary, mode, status,
              current_round, total_rounds, score_source, rubric_key, rubric_version, created_at, updated_at)
@@ -236,9 +251,21 @@ pub async fn create(pool: &SqlitePool, input: &NewSession) -> Result<InterviewSe
     .bind(&input.mode)
     .bind(input.total_rounds)
     .bind(&now)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(map_sqlx)?;
+    if let Some(first) = opening {
+        if first.question.trim().is_empty() {
+            return Err(AppError::validation("面试问题不能为空。"));
+        }
+        sqlx::query("UPDATE interview_session SET provider_id=?,model_id=?,question_prompt_version=? WHERE id=?")
+            .bind(first.provider).bind(first.model).bind(first.prompt).bind(&id).execute(&mut *tx).await.map_err(map_sqlx)?;
+        sqlx::query("INSERT INTO interview_round(id,session_id,round_index,question,created_at,updated_at,provider_id,model_id,prompt_version)
+          VALUES(?1,?2,0,?3,?4,?4,?5,?6,?7)")
+          .bind(uuid::Uuid::new_v4().to_string()).bind(&id).bind(first.question.trim()).bind(&now)
+          .bind(first.provider).bind(first.model).bind(first.prompt).execute(&mut *tx).await.map_err(map_sqlx)?;
+    }
+    tx.commit().await.map_err(map_sqlx)?;
     get(pool, &id)
         .await?
         .ok_or_else(|| AppError::internal("面试会话写入后无法读取。"))

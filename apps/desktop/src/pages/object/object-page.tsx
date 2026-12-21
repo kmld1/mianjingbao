@@ -7,7 +7,10 @@ import { InlineStatus, type InlineStatusKind } from "@/components/ui/inline-stat
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { storageUnavailableResolver, type ObjectResolution as LocalResolution } from "@/app/object-resolution";
-import { businessIpc, isTauri, type Analysis, type JobDescription, type ReportDocument, type Resume } from "@/services/ipc";
+import {ReportEditor} from "./report-editor";
+import {selectCase} from "@/coach/use-coach";
+import {localizedError} from "@/i18n";
+import {extendedIpc, type PreparationCase, type InterviewSession, type TrainingTask, businessIpc, isTauri, type Analysis, type JobDescription, type ReportDocument, type Resume } from "@/services/ipc";
 import type { WorkspaceController } from "@/app/workspace-controller";
 
 type Status = LocalResolution["status"];
@@ -25,6 +28,9 @@ type Detail =
   | { kind: "jd"; value: JobDescription }
   | { kind: "analysis"; value: Analysis }
   | { kind: "report"; value: ReportDocument }
+  | { kind: "case"; value: PreparationCase }
+  | { kind: "interview"; value: InterviewSession }
+  | { kind: "training"; value: TrainingTask }
   | null;
 
 export function ObjectPage() {
@@ -35,6 +41,7 @@ export function ObjectPage() {
   const parsed = view.type === "object" ? view : null;
   const [status, setStatus] = useState<Status | null>(null);
   const [detail, setDetail] = useState<Detail>(null);
+  const [notice, setNotice] = useState("");
   const [checking, setChecking] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -44,6 +51,7 @@ export function ObjectPage() {
   useEffect(() => {
     if (!kind || !entityId) return;
     let cancelled = false;
+    setNotice("");
     setChecking(true);
     setStatus(null);
     setDetail(null);
@@ -58,15 +66,17 @@ export function ObjectPage() {
         if (cancelled) return;
         setStatus(resolution.status);
         if (resolution.status !== "VALID") return;
-        if (kind === "resume") {
-          setDetail({ kind, value: await businessIpc.resumes.get(entityId) });
-        } else if (kind === "jd") {
-          setDetail({ kind, value: await businessIpc.jobDescriptions.get(entityId) });
-        } else if (kind === "analysis") {
-          setDetail({ kind, value: await businessIpc.analyses.get(entityId) });
-        } else if (kind === "report") {
-          setDetail({ kind, value: await businessIpc.reports.get(entityId) });
+        let result: Detail;
+        switch (kind) {
+          case "resume": result = {kind,value:await businessIpc.resumes.get(entityId)}; break;
+          case "jd": result = {kind,value:await businessIpc.jobDescriptions.get(entityId)}; break;
+          case "analysis": result = {kind,value:await businessIpc.analyses.get(entityId)}; break;
+          case "report": result = {kind,value:await businessIpc.reports.get(entityId)}; break;
+          case "interview": result = {kind,value:await extendedIpc.interviews.get(entityId)}; break;
+          case "training": result = {kind,value:await extendedIpc.training.get(entityId)}; break;
+          case "case": result = {kind,value:await businessIpc.cases.get(entityId)}; break;
         }
+        if (!cancelled) setDetail(result);
       } catch {
         if (!cancelled) setStatus("READ_ERROR");
       }
@@ -100,6 +110,8 @@ export function ObjectPage() {
     <div className="mjb-page">
       <PageHeader title={t(`object.kind.${parsed.kind}`)} description={t("pages.object.description")} />
 
+      <details className="mjb-fold" open={current !== "VALID"}>
+      <summary>{t("object.statusTitle")}</summary>
       <section className="mjb-section" aria-labelledby="object-identity">
         <h2 id="object-identity" className="mjb-section-title">{t("object.identity")}</h2>
         <MetadataList
@@ -126,6 +138,36 @@ export function ObjectPage() {
         </div>
       </section>
 
+      </details>
+      {notice && <p role="status">{notice}</p>}
+      {detail?.kind === "case" && <section className="mjb-section">
+        <h2 className="mjb-section-title">{detail.value.company} · {detail.value.role}</h2>
+        <div className="mjb-business-toolbar">
+          <Button onClick={() => void selectCase(detail.value.id).then(() => setNotice(t("desktop.current")))
+            .catch(e => setNotice(localizedError(e,t("business.saveFailed"))))}>{t("desktop.selectHere")}</Button>
+          {detail.value.resumeId && <Link to={"/resume/"+encodeURIComponent(detail.value.resumeId)}>{t("business.tabResumes")}</Link>}
+          {detail.value.jdId && <Link to={"/jd/"+encodeURIComponent(detail.value.jdId)}>JD</Link>}
+          {detail.value.latestAnalysisId && <Link to={"/analysis/"+encodeURIComponent(detail.value.latestAnalysisId)}>{t("business.tabAnalysis")}</Link>}
+        </div>
+      </section>}
+      {detail?.kind === "interview" && <section className="mjb-section mjb-coach">
+        <h2 className="mjb-section-title">{detail.value.targetRole}</h2>
+        <Link to={"/mock-interview?session="+encodeURIComponent(detail.value.id)}>{t("desktop.sessionLink")}</Link>
+        {detail.value.rounds.map(round => <div className="mjb-coach-row" key={round.id}>
+          <h3>{round.roundIndex+1} · {round.question}</h3>
+          <p>{round.answer}</p>
+          {round.answer && <p className="mjb-coach-hint">{round.score} / 100 · {round.feedback}</p>}
+          {round.improvementTip && <p>{round.improvementTip}</p>}
+          {round.followUpReason && <p className="mjb-coach-hint">{round.followUpReason}</p>}
+        </div>)}
+      </section>}
+      {detail?.kind === "training" && <section className="mjb-section mjb-coach">
+        <h2 className="mjb-section-title">{detail.value.title}</h2>
+        <p>{detail.value.questionText}</p><p>{detail.value.answerText}</p>
+        {detail.value.status === "completed" && <p className="mjb-coach-hint">{detail.value.postScore} / 100 · {detail.value.feedback}</p>}
+        <p>{detail.value.nextAction}</p>
+        <Link to={"/training-center?task="+encodeURIComponent(detail.value.id)}>{t("desktop.resumePractice")}</Link>
+      </section>}
       {detail?.kind === "resume" && (
         <section className="mjb-section" aria-labelledby="object-content">
           <h2 id="object-content" className="mjb-section-title">{detail.value.title}</h2>
@@ -174,17 +216,7 @@ export function ObjectPage() {
         </section>
       )}
 
-      {detail?.kind === "report" && (
-        <section className="mjb-section" aria-labelledby="object-content">
-          <h2 id="object-content" className="mjb-section-title">{detail.value.title}</h2>
-          {detail.value.externalModified && (
-            <p className="mjb-note" data-tone="warning" role="alert">
-              {t("business.externalModified")}
-            </p>
-          )}
-          <pre className="mjb-report-body">{detail.value.markdown}</pre>
-        </section>
-      )}
+      {detail?.kind === "report" && <ReportEditor key={detail.value.id} initial={detail.value} />}
 
       {current !== "VALID" && (
         <section className="mjb-section" aria-labelledby="object-content">

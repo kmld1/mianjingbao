@@ -97,12 +97,29 @@ async fn switch_to_inner(
     target: &std::path::Path,
     expected_id: Option<&str>,
 ) -> Result<SwitchLibraryResult, AppError> {
+    state.require_idle()?;
+    if !state.can_relocate {
+        return Err(AppError::conflict("请先修复注册表或凭据恢复错误。"));
+    }
+    let previous_id = state.library_id();
+    let previous_session = state.preferences.session_snapshot()?;
+    let (library_id, path) = if let Some(manager) = state.library_manager() {
+        manager.switch_to(target, expected_id).await?
+    } else {
+        let id =
+            expected_id.ok_or_else(|| AppError::validation("重新定位需要已核对的资料库身份。"))?;
+        let (manager, identity) =
+            db::LibraryManager::open_checked(target.to_path_buf(), Some(id)).await?;
+        let path = manager.directory();
+        state
+            .library
+            .set(manager)
+            .map_err(|_| AppError::conflict("已有资料库打开。"))?;
+        (identity, path)
+    };
     let manager = state
         .library_manager()
-        .ok_or_else(|| AppError::database("本地资料库未初始化，无法切换。"))?;
-    let previous_id = manager.library_id();
-    let previous_session = state.preferences.session_snapshot()?;
-    let (library_id, path) = manager.switch_to(target, expected_id).await?;
+        .ok_or_else(|| AppError::database("资料库未能打开。"))?;
     let mut warnings = Vec::new();
     let name = match registry_guard(state) {
         Ok(registry) => registry
@@ -124,7 +141,9 @@ async fn switch_to_inner(
     let mut registry_ready = true;
     let target_session = match registry_guard(state) {
         Ok(mut registry) => {
-            registry.snapshot_session(&previous_id, previous_session);
+            if let Some(previous) = &previous_id {
+                registry.snapshot_session(previous, previous_session);
+            }
             let now = db::now_iso();
             if let Err(error) = registry.upsert(&library_id, &name, &path, &now) {
                 warnings.push(format!("资料库注册表未更新：{}", error.message));
@@ -226,6 +245,8 @@ fn prepare_directory(path: &str) -> Result<(std::path::PathBuf, bool), AppError>
     if path.trim().is_empty() || !raw.is_absolute() {
         return Err(AppError::validation("资料库路径必须是绝对路径。"));
     }
+    crate::backup::ordinary_path(raw)?;
+    let _ = db::canonical_library_location(raw)?;
     if raw.exists() {
         if !raw.is_dir() {
             return Err(AppError::validation("资料库路径已存在且不是目录。"));
@@ -252,6 +273,8 @@ async fn create_new_library(
     if name.is_empty() {
         return Err(AppError::validation("资料库名称不能为空。"));
     }
+    let target = db::canonical_library_location(std::path::Path::new(path.trim()))?;
+    ensure_separate(state, &target)?;
     let (directory, created) = prepare_directory(path)?;
     let registry_before = registry_guard(state)?.clone();
     let result: Result<LibrarySummary, AppError> = async {
@@ -270,6 +293,7 @@ async fn create_new_library(
         let inserted = {
             let mut registry = registry_guard(state)?;
             registry.upsert(&identity, name, &directory, &now)?;
+            registry.active_id = registry_before.active_id.clone();
             registry.find_by_id(&identity).cloned()
         };
         let registry_snapshot = registry_guard(state)?.clone();
@@ -293,10 +317,20 @@ async fn create_new_library(
             *registry = registry_before;
         }
         if created {
-            let _ = std::fs::remove_dir_all(&directory);
+            let _ = std::fs::remove_dir(&directory);
         }
     }
     result
+}
+
+pub(crate) fn ensure_separate(state: &AppState, target: &std::path::Path) -> Result<(), AppError> {
+    if state.registry_snapshot()?.libraries.iter().any(|entry| {
+        let dir = std::path::Path::new(&entry.path);
+        dir != target && (target.starts_with(dir) || dir.starts_with(target))
+    }) {
+        return Err(AppError::validation("资料库目录不能相互嵌套。"));
+    }
+    Ok(())
 }
 
 async fn register_existing_library(
@@ -317,7 +351,30 @@ async fn register_existing_library(
             "该目录中没有可识别的面经宝资料库。",
         ));
     }
+    ensure_separate(state, &directory)?;
+    crate::backup::ordinary_path(&database_path)?;
     let lock = crate::migration::library_lock(&directory)?;
+    // Do not bootstrap a new database over an empty or unrelated SQLite file.
+    crate::backup::verify_database_file(&database_path, None, None).await?;
+    let read = crate::backup::open_readonly(&database_path).await?;
+    let existing = db::read_library_identity(&read).await;
+    read.close().await;
+    if let Some(id) = existing? {
+        let registry = state.registry_snapshot()?;
+        if registry
+            .find_by_path(&directory)
+            .is_some_and(|record| record.id != id)
+            || registry.find_by_id(&id).is_some_and(|record| {
+                let other = std::path::Path::new(&record.path);
+                other != directory && other.is_dir() && db::resolve_library_path(other).is_file()
+            })
+        {
+            return Err(AppError::new(
+                "LIBRARY_IDENTITY_MISMATCH",
+                "已登记资料库与所选路径冲突，请使用独立恢复。",
+            ));
+        }
+    }
     let database = Database::open(&database_path).await?;
     let identity = db::ensure_library_identity(database.pool(), None).await?;
     let stored_name = db::read_library_name(database.pool()).await?;
@@ -342,6 +399,7 @@ async fn register_existing_library(
     {
         let mut registry = registry_guard(state)?;
         registry.upsert(&identity, &name, &directory, &now)?;
+        registry.active_id = registry_before.active_id.clone();
     }
     let registry = registry_guard(state)?.clone();
     if let Err(error) = state.registry_store.save(&registry) {

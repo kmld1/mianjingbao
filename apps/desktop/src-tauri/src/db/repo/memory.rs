@@ -97,16 +97,17 @@ pub async fn get(pool: &SqlitePool, id: &str) -> Result<Option<MemoryItem>, AppE
     row.as_ref().map(map_memory).transpose()
 }
 
-const TRUSTED_EVIDENCE: &str = "json_array_length(m.evidence_ids_json) > 0
+pub(crate) const TRUSTED_EVIDENCE: &str = "((m.source_kind='resume' AND EXISTS(SELECT 1 FROM coach_citation cc JOIN resume r ON cc.resume_id=r.id AND r.updated_at=cc.resume_version JOIN preparation_case p ON p.id=cc.case_id AND p.resume_id=r.id WHERE cc.memory_id=m.id AND r.owner_id=m.owner_id AND p.owner_id=m.owner_id AND r.deleted_at IS NULL AND p.deleted_at IS NULL AND instr(r.content,cc.quote)>0)) OR (json_array_length(m.evidence_ids_json) > 0
     AND NOT EXISTS (
         SELECT 1 FROM json_each(m.evidence_ids_json) ref WHERE NOT EXISTS (
             SELECT 1 FROM evidence_chain e
             WHERE e.id = ref.value AND e.owner_id = m.owner_id AND e.memory_status = 'active'
+              AND NOT EXISTS (SELECT 1 FROM coach_practice chain WHERE chain.task_id=e.task_id AND chain.valid=0)
               AND (m.source_kind <> 'failure-debrief' OR EXISTS (
                   SELECT 1 FROM failure_debrief d JOIN json_each(d.detail_json, '$.evidenceIds') link
                   WHERE d.id = m.source_id AND d.owner_id = m.owner_id
                     AND json_type(d.detail_json, '$.evidenceIds') = 'array'
-                    AND link.type = 'text' AND link.value = e.id))))";
+                    AND link.type = 'text' AND link.value = e.id))))))";
 
 pub async fn list(
     pool: &SqlitePool,
@@ -207,7 +208,7 @@ async fn create_candidate_in_transaction(
     for evidence_id in &input.evidence_ids {
         let group: Option<String> = sqlx::query_scalar(
             "SELECT COALESCE(NULLIF(e.evidence_group_id,''), NULLIF(e.attempt_fingerprint,''), e.id)
-             FROM evidence_chain e WHERE e.id=?1 AND e.owner_id=?2 AND e.memory_status='active'
+             FROM coach_live_evidence e WHERE e.id=?1 AND e.owner_id=?2 AND e.memory_status='active'
                AND CASE ?3
                  WHEN 'training' THEN e.task_id=?4 AND e.source_kind='training'
                  WHEN 'interview' THEN e.task_id=?4 AND e.source_kind='interview'
@@ -223,7 +224,7 @@ async fn create_candidate_in_transaction(
                    JOIN agent_run r ON r.id=producer.run_id AND r.owner_id=?2 AND r.status='running'
                    JOIN agent_tool_call reader ON reader.run_id=r.id
                    JOIN agent_tool_evidence link ON link.call_id=reader.id AND link.evidence_id=e.id
-                   WHERE producer.id=?4 AND producer.tool_name='propose_memory'
+                   WHERE e.case_id IN (SELECT case_id FROM coach_tool_scope) AND producer.id=?4 AND producer.tool_name='propose_memory'
                      AND producer.status='error' AND reader.tool_name='read_evidence' AND reader.status='ok')
                  ELSE 0 END",
         ).bind(evidence_id).bind(OWNER_ID).bind(&input.source_kind).bind(&input.source_id)
@@ -279,117 +280,150 @@ async fn create_candidate_in_transaction(
         .ok_or_else(|| AppError::internal("记忆写入后无法读取。"))
 }
 
-pub async fn confirm(pool: &SqlitePool, id: &str) -> Result<MemoryItem, AppError> {
-    set_memory_status(pool, id, "confirmed", true).await
+/// The same update is used by the original commands and the scoped reviewer.
+/// An optional case limits the write to the same records as the read query.
+#[derive(Debug, Clone, Copy, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Decision {
+    Confirm,
+    Correct,
+    Pause,
+    Reject,
+    Delete,
+    Resume,
 }
 
-pub async fn dispute(pool: &SqlitePool, id: &str) -> Result<MemoryItem, AppError> {
-    set_memory_status(pool, id, "disputed", false).await
+const IN_CASE:&str="((m.source_kind='resume' AND m.source_id=?3) OR
+  (json_array_length(m.evidence_ids_json)>0 AND NOT EXISTS(
+    SELECT 1 FROM json_each(m.evidence_ids_json) j WHERE NOT EXISTS (
+      SELECT 1 FROM evidence_chain e WHERE e.id=j.value AND e.owner_id=m.owner_id AND e.case_id=?3))))";
+const UNASSIGNED:&str="NOT EXISTS (
+  SELECT 1 FROM preparation_case role WHERE role.owner_id=m.owner_id AND role.deleted_at IS NULL AND
+    ((m.source_kind='resume' AND m.source_id=role.id) OR
+      (json_array_length(m.evidence_ids_json)>0 AND NOT EXISTS(
+       SELECT 1 FROM json_each(m.evidence_ids_json) j WHERE NOT EXISTS(
+        SELECT 1 FROM evidence_chain e WHERE e.id=j.value AND e.owner_id=m.owner_id AND e.case_id=role.id)))))";
+
+/// An empty scope is only the explicit, unassigned-records view.
+fn scope_filter(case_id: Option<&str>) -> &'static str {
+    match case_id {
+        None => "?3 IS NULL",
+        Some("") => UNASSIGNED,
+        Some(_) => IN_CASE,
+    }
 }
 
-pub async fn pause(pool: &SqlitePool, id: &str) -> Result<MemoryItem, AppError> {
-    set_memory_status(pool, id, "expired", false).await
+pub(crate) async fn review_in(
+    conn: &mut SqliteConnection,
+    id: &str,
+    case_id: Option<&str>,
+    decision: Decision,
+    content: &str,
+    now: &str,
+) -> Result<(), AppError> {
+    let status = match decision {
+        Decision::Confirm | Decision::Correct | Decision::Resume => "confirmed",
+        Decision::Reject => "disputed",
+        Decision::Pause => "expired",
+        Decision::Delete => "deleted",
+    };
+    let content = content.trim();
+    if decision == Decision::Correct && (content.is_empty() || content.chars().count() > 2000) {
+        return Err(AppError::validation("请填写更正内容，最多 2000 字。"));
+    }
+    let filter = scope_filter(case_id);
+    let row: Option<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT m.evidence_ids_json,m.status FROM memory_item m
+         WHERE m.id=?1 AND m.owner_id=?2 AND (?3 IS NULL OR {filter}) AND m.deleted_at IS NULL
+           AND (?4=0 OR ({TRUSTED_EVIDENCE}))"
+    )))
+    .bind(id)
+    .bind(OWNER_ID)
+    .bind(case_id)
+    .bind(status == "confirmed")
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_sqlx)?;
+    let (evidence_raw, previous) =
+        row.ok_or_else(|| AppError::new("NOT_FOUND", "记忆已删除、来源失效或不属于当前岗位。"))?;
+    if case_id.is_some()
+        && ((decision == Decision::Confirm && previous != "candidate")
+            || (decision == Decision::Resume && previous != "expired"))
+    {
+        return Err(AppError::conflict("记忆状态已改变。"));
+    }
+    let replacement = match decision {
+        Decision::Correct => Some(content),
+        Decision::Delete => Some(""),
+        _ => None,
+    };
+    sqlx::query("UPDATE memory_item SET content=coalesce(?1,content),summary=CASE WHEN ?1 IS NULL THEN summary ELSE '' END,
+         status=?2,user_confirmed=?3,updated_at=?4,deleted_at=CASE WHEN ?2='deleted' THEN ?4 ELSE NULL END
+         WHERE id=?5 AND owner_id=?6")
+        .bind(replacement).bind(status).bind(status=="confirmed").bind(now).bind(id).bind(OWNER_ID)
+        .execute(&mut *conn).await.map_err(map_sqlx)?;
+    if decision != Decision::Confirm {
+        expire_derivations(conn, &evidence_raw, now).await?;
+    }
+    Ok(())
 }
 
-async fn set_memory_status(
+async fn single(
     pool: &SqlitePool,
     id: &str,
-    status: &str,
-    user_confirmed: bool,
+    decision: Decision,
+    content: &str,
 ) -> Result<MemoryItem, AppError> {
-    let now = now_iso();
-    let affected = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "UPDATE memory_item AS m SET status = ?1, user_confirmed = ?2, updated_at = ?3
-         WHERE id = ?4 AND owner_id = ?5 AND deleted_at IS NULL
-           AND (?2=0 OR ({TRUSTED_EVIDENCE}))",
-    )))
-    .bind(status)
-    .bind(i64::from(user_confirmed))
-    .bind(&now)
-    .bind(id)
-    .bind(OWNER_ID)
-    .execute(pool)
-    .await
-    .map_err(map_sqlx)?
-    .rows_affected();
-    if affected == 0 {
-        return Err(AppError::new("NOT_FOUND", "记忆不存在或已删除。"));
-    }
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(map_sqlx)?;
+    review_in(&mut tx, id, None, decision, content, &now_iso()).await?;
+    tx.commit().await.map_err(map_sqlx)?;
     get(pool, id)
         .await?
-        .ok_or_else(|| AppError::internal("记忆状态更新后无法读取。"))
+        .ok_or_else(|| AppError::internal("记忆更新后无法读取。"))
 }
 
-/// 用户纠正：替换内容并标记为用户确认；不丢失证据引用。
+pub async fn confirm(pool: &SqlitePool, id: &str) -> Result<MemoryItem, AppError> {
+    single(pool, id, Decision::Confirm, "").await
+}
+pub async fn dispute(pool: &SqlitePool, id: &str) -> Result<MemoryItem, AppError> {
+    single(pool, id, Decision::Reject, "").await
+}
+pub async fn pause(pool: &SqlitePool, id: &str) -> Result<MemoryItem, AppError> {
+    single(pool, id, Decision::Pause, "").await
+}
 pub async fn correct(pool: &SqlitePool, id: &str, content: &str) -> Result<MemoryItem, AppError> {
-    if content.trim().is_empty() {
-        return Err(AppError::validation("纠正后的记忆内容不能为空。"));
-    }
-    let now = now_iso();
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(map_sqlx)?;
-    let evidence_raw: Option<String> = sqlx::query_scalar(
-        "SELECT evidence_ids_json FROM memory_item WHERE id = ?1 AND owner_id = ?2",
-    )
-    .bind(id)
-    .bind(OWNER_ID)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(map_sqlx)?;
-    let affected = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "UPDATE memory_item AS m SET content = ?1, summary = '', status = 'confirmed', user_confirmed = 1,
-             updated_at = ?2 WHERE id = ?3 AND owner_id = ?4 AND deleted_at IS NULL AND ({TRUSTED_EVIDENCE})",
-    )))
-    .bind(content.trim())
-    .bind(&now)
-    .bind(id)
-    .bind(OWNER_ID)
-    .execute(&mut *tx)
-    .await
-    .map_err(map_sqlx)?
-    .rows_affected();
-    if affected == 0 {
-        return Err(AppError::new("NOT_FOUND", "记忆不存在或已删除。"));
-    }
-    if let Some(raw) = evidence_raw {
-        expire_derivations(&mut tx, &raw, &now).await?;
-    }
-    tx.commit().await.map_err(map_sqlx)?;
-    get(pool, id)
-        .await?
-        .ok_or_else(|| AppError::internal("记忆纠正后无法读取。"))
+    single(pool, id, Decision::Correct, content).await
+}
+pub async fn delete(pool: &SqlitePool, id: &str) -> Result<(), AppError> {
+    single(pool, id, Decision::Delete, "").await.map(|_| ())
 }
 
-/// 删除记忆：标记删除；引用该记忆的画像事实失效；推荐中引用它的证据失效。
-pub async fn delete(pool: &SqlitePool, id: &str) -> Result<(), AppError> {
-    let now = now_iso();
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(map_sqlx)?;
-    let evidence_raw: Option<String> = sqlx::query_scalar(
-        "SELECT evidence_ids_json FROM memory_item WHERE id = ?1 AND owner_id = ?2",
-    )
-    .bind(id)
-    .bind(OWNER_ID)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(map_sqlx)?;
-    let affected = sqlx::query(
-        "UPDATE memory_item SET status = 'deleted', deleted_at = ?1, updated_at = ?1
-         WHERE id = ?2 AND owner_id = ?3 AND deleted_at IS NULL",
-    )
-    .bind(&now)
-    .bind(id)
-    .bind(OWNER_ID)
-    .execute(&mut *tx)
-    .await
-    .map_err(map_sqlx)?
-    .rows_affected();
-    if affected == 0 {
-        return Err(AppError::new("NOT_FOUND", "记忆不存在或已删除。"));
-    }
-    if let Some(raw) = evidence_raw {
-        expire_derivations(&mut tx, &raw, &now).await?;
-    }
-    tx.commit().await.map_err(map_sqlx)?;
-    Ok(())
+pub(crate) async fn inspect(
+    conn: &mut SqliteConnection,
+    case_id: &str,
+    query: &str,
+    offset: i64,
+) -> Result<Vec<Value>, AppError> {
+    let filter = scope_filter(Some(case_id));
+    let rows=sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {MEMORY_COLUMNS_JOINED},
+        c.resume_id,c.resume_version,c.quote, ({TRUSTED_EVIDENCE}) AS valid,
+        (SELECT json_group_array(json_object('id',e.id,'kind',e.source_kind,'taskId',e.task_id,
+          'question',e.question_text,'answer',e.answer_excerpt,'time',e.created_at))
+         FROM json_each(m.evidence_ids_json) j JOIN evidence_chain e ON e.id=j.value
+         WHERE e.owner_id=m.owner_id AND e.memory_status='active') AS originals
+        FROM memory_item m LEFT JOIN coach_citation c ON c.memory_id=m.id
+        WHERE m.owner_id=?1 AND m.deleted_at IS NULL AND (?3 IS NOT NULL AND {filter})
+          AND (?2='' OR instr(lower(m.content),lower(?2))>0 OR instr(lower(coalesce(c.quote,'')),lower(?2))>0
+            OR EXISTS(SELECT 1 FROM json_each(m.evidence_ids_json) j JOIN evidence_chain e ON e.id=j.value
+              WHERE e.owner_id=m.owner_id AND e.memory_status='active' AND instr(lower(e.question_text),lower(?2))>0))
+        ORDER BY m.status='candidate' DESC,m.updated_at DESC,m.id LIMIT 31 OFFSET ?4")))
+        .bind(OWNER_ID).bind(query.trim()).bind(case_id).bind(offset).fetch_all(&mut *conn).await.map_err(map_sqlx)?;
+    rows.into_iter().map(|row|{
+        let sources:Value=serde_json::from_str(row.get("originals")).map_err(|_|AppError::database("记忆来源无效。"))?;
+        Ok(serde_json::json!({"item":map_memory(&row)?,"valid":row.get::<bool,_>("valid"),
+           "resumeId":row.get::<Option<&str>,_>("resume_id"),"resumeVersion":row.get::<Option<&str>,_>("resume_version"),
+           "quote":row.get::<Option<&str>,_>("quote"),"sources":sources}))
+    }).collect()
 }
 
 async fn expire_derivations(
@@ -491,15 +525,31 @@ pub async fn assess_weakness(
     pool: &SqlitePool,
     skill_key: &str,
 ) -> Result<WeaknessAssessment, AppError> {
+    let case_id = crate::services::adaptive::current(pool).await?;
+    assess_in_case(pool, skill_key, &case_id).await
+}
+
+pub async fn assess_in_case(
+    pool: &SqlitePool,
+    skill_key: &str,
+    case_id: &str,
+) -> Result<WeaknessAssessment, AppError> {
     if skill_key.trim().is_empty() {
         return Err(AppError::validation("技能键不能为空。"));
     }
     let (count, average): (i64, Option<f64>) = sqlx::query_as(
-        "SELECT COUNT(DISTINCT COALESCE(evidence_group_id, attempt_fingerprint, id)), AVG(score)
-         FROM evidence_chain WHERE owner_id = ?1 AND dimension = ?2 AND memory_status = 'active'",
+        "WITH numbered AS (SELECT score, row_number() OVER (
+         PARTITION BY coalesce(nullif(evidence_group_id,''),nullif(attempt_fingerprint,''),id)
+         ORDER BY created_at DESC,source_order DESC) AS attempt,
+         row_number() OVER (PARTITION BY coalesce(nullif(trim(answer_excerpt),''),id)
+         ORDER BY created_at DESC,source_order DESC) AS repeated
+         FROM coach_live_evidence WHERE owner_id=?1 AND dimension=?2 AND case_id=?3
+           AND current_answer IS answer_excerpt)
+         SELECT count(*),avg(score) FROM numbered WHERE attempt=1 AND repeated=1",
     )
     .bind(OWNER_ID)
     .bind(skill_key)
+    .bind(case_id)
     .fetch_one(pool)
     .await
     .map_err(map_sqlx)?;
@@ -518,6 +568,19 @@ pub async fn assess_weakness(
     } else {
         0.2
     };
+    // The v1 global table is keyed by skill alone. Do not persist role-scoped
+    // summaries there or reuse one role's score during another assessment.
+    if !case_id.is_empty() {
+        return Ok(WeaknessAssessment {
+            id: format!("{case_id}:{skill_key}"),
+            skill_key: skill_key.into(),
+            evidence_count: count,
+            score,
+            confidence,
+            status: status.into(),
+            updated_at: now_iso(),
+        });
+    }
     let id: Option<String> = sqlx::query_scalar(
         "SELECT id FROM weakness_assessment WHERE owner_id = ?1 AND skill_key = ?2",
     )
@@ -699,7 +762,7 @@ pub(crate) async fn insert_recommendation(
     let refs: std::collections::BTreeSet<_> = evidence_ids.iter().collect();
     for id in &refs {
         let ok: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM evidence_chain WHERE id=?1 AND owner_id=?2
+            "SELECT EXISTS(SELECT 1 FROM coach_live_evidence WHERE id=?1 AND owner_id=?2
              AND memory_status='active' AND CASE ?3
                WHEN 'training' THEN task_id=?4 AND source_kind='training'
                WHEN 'skill' THEN dimension=?4

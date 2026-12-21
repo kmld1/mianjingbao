@@ -25,7 +25,14 @@ pub async fn create_interview(
     input: CreateInterviewInput,
 ) -> Result<InterviewSession, AppError> {
     let db = state.db().await?;
-    interview::create_interview(db.pool(), &state.secrets_for(&db).await?, &input, None).await
+    let cancel = state.register_analysis_cancel("interview:new")?;
+    interview::create_interview(
+        db.pool(),
+        &state.secrets_for(&db).await?,
+        &input,
+        Some(cancel.receiver.clone()),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -35,6 +42,8 @@ pub async fn submit_interview_answer(
 ) -> Result<InterviewSession, AppError> {
     let cancel = state.register_analysis_cancel(&input.request_id)?;
     let db = state.db().await?;
+    let _round = state
+        .register_analysis_cancel(&format!("round:{}:{}", input.session_id, input.round_index))?;
     interview::submit_answer(
         db.pool(),
         &state.secrets_for(&db).await?,
@@ -169,6 +178,7 @@ pub async fn evaluate_training_task(
     let cancel = state.register_analysis_cancel(&input.request_id)?;
     let db = state.db().await?;
     let locale = state.locale();
+    let _task = state.register_analysis_cancel(&format!("training:{}", input.task_id))?;
     training::evaluate_task(
         db.pool(),
         &state.secrets_for(&db).await?,
@@ -367,7 +377,8 @@ pub async fn assess_weakness(
 #[tauri::command]
 pub async fn coach_context(state: State<'_, AppState>) -> Result<Value, AppError> {
     let db = state.db().await?;
-    memory::coach_context(db.pool()).await
+    let case_id = crate::services::adaptive::current(db.pool()).await?;
+    crate::services::adaptive::context(db.pool(), &case_id, "").await
 }
 
 /* ---------------------------------------------------------------- 教练 */
@@ -388,11 +399,8 @@ pub async fn coach(
     state: State<'_, AppState>,
     input: CoachCommandInput,
 ) -> Result<Value, AppError> {
-    let cancel = input
-        .request_id
-        .as_deref()
-        .map(|request_id| state.register_analysis_cancel(request_id))
-        .transpose()?;
+    let cancel =
+        state.register_analysis_cancel(input.request_id.as_deref().unwrap_or("coach:answer"))?;
     let db = state.db().await?;
     agent::coach(
         db.pool(),
@@ -401,7 +409,7 @@ pub async fn coach(
             provider_id: input.provider_id,
             goal: input.goal,
         },
-        cancel.as_ref().map(|request| request.receiver.clone()),
+        Some(cancel.receiver.clone()),
     )
     .await
 }
@@ -424,6 +432,7 @@ pub async fn agent_call_tool(
     tool_name: String,
     args: Value,
 ) -> Result<Value, AppError> {
+    let _guard = state.library_transition.lock().await;
     let db = state.db().await?;
     agent::call_tool(db.pool(), &run_id, &tool_name, args).await
 }

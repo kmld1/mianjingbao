@@ -53,6 +53,8 @@ it("flushes a changed resume immediately through the workspace before the deboun
   expect(drafts.save).not.toHaveBeenCalled();
   await act(async () => {
     expect(await draftRegistry.flush("section:analysis")).toEqual({ status: "saved" });
+    expect(await draftRegistry.flush("section:preparation")).toEqual({ status: "clean" });
+    expect(draftRegistry.has("section:preparation")).toBe(true);
   });
   expect(drafts.save).toHaveBeenCalledWith(
     "resume", "new", expect.objectContaining({ title: "Draft before close" }), undefined,

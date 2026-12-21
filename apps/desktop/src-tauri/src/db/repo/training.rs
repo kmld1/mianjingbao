@@ -295,7 +295,7 @@ fn validate_new(input: &NewTrainingTask) -> Result<(), AppError> {
     Ok(())
 }
 
-async fn insert_task(
+pub(crate) async fn insert_task(
     conn: &mut sqlx::SqliteConnection,
     input: &NewTrainingTask,
     id: &str,

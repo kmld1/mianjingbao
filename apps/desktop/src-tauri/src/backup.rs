@@ -109,6 +109,7 @@ pub struct BackupManifest {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupSummary {
+    pub manifest_sha256: String,
     pub path: String,
     pub bytes: u64,
     pub sha256: String,
@@ -123,6 +124,7 @@ pub struct BackupSummary {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupPreview {
+    pub manifest_sha256: String,
     pub format_version: u32,
     pub app_version: String,
     pub created_at: String,
@@ -145,6 +147,7 @@ pub struct BackupOptions {
 
 #[derive(Clone, Default)]
 pub struct RestoreOptions {
+    pub expected_manifest: Option<String>,
     pub passphrase: Option<Zeroizing<String>>,
     pub restore_credentials: bool,
     pub allow_replace: bool,
@@ -690,7 +693,10 @@ fn plan_from_file(path: &str, source: PathBuf) -> Result<EntryPlan, AppError> {
     })
 }
 
-async fn snapshot_database(pool: &SqlitePool, destination: &Path) -> Result<(), AppError> {
+pub(crate) async fn snapshot_database(
+    pool: &SqlitePool,
+    destination: &Path,
+) -> Result<(), AppError> {
     let destination = destination
         .to_str()
         .ok_or_else(|| AppError::validation("备份暂存路径无效。"))?;
@@ -970,6 +976,7 @@ async fn create_backup_inner(
     crate::durability::rename(&temp, dest, false)?;
     let (bytes, sha256) = hash_file(dest)?;
     Ok(BackupSummary {
+        manifest_sha256: sha256_hex(&header),
         path: dest.to_string_lossy().to_string(),
         bytes,
         sha256,
@@ -1000,7 +1007,7 @@ async fn asset_references(pool: &SqlitePool) -> Result<Vec<(String, String, i64)
 
 /* --------------------------------------------------------------- 读取容器 */
 
-fn read_header(file: &mut File) -> Result<(BackupManifest, u64), AppError> {
+fn read_header(file: &mut File) -> Result<(BackupManifest, u64, String), AppError> {
     let size = file.metadata()?.len();
     let mut magic = [0u8; 13];
     file.read_exact(&mut magic)
@@ -1024,7 +1031,7 @@ fn read_header(file: &mut File) -> Result<(BackupManifest, u64), AppError> {
     if size < payload_start {
         return Err(AppError::new("BACKUP_INVALID", "备份文件不完整。"));
     }
-    Ok((manifest, payload_start))
+    Ok((manifest, payload_start, sha256_hex(&header)))
 }
 
 fn validate_manifest(manifest: &BackupManifest, payload_len: u64) -> Result<(), AppError> {
@@ -1247,12 +1254,13 @@ fn extract_entry(
 pub fn preview_backup(path: &Path) -> Result<BackupPreview, AppError> {
     ordinary_path(path)?;
     let mut file = File::open(path)?;
-    let (manifest, payload_start) = read_header(&mut file)?;
+    let (manifest, payload_start, manifest_sha256) = read_header(&mut file)?;
     validate_manifest(
         &manifest,
         file.metadata()?.len().saturating_sub(payload_start),
     )?;
     Ok(BackupPreview {
+        manifest_sha256,
         format_version: manifest.format_version,
         app_version: manifest.app_version,
         created_at: manifest.created_at,
@@ -1275,11 +1283,21 @@ pub async fn prepare_restore(
     ordinary_path(backup)?;
     ordinary_path(work_parent)?;
     let mut file = File::open(backup)?;
-    let (manifest, payload_start) = read_header(&mut file)?;
+    let (manifest, payload_start, manifest_sha256) = read_header(&mut file)?;
     validate_manifest(
         &manifest,
         file.metadata()?.len().saturating_sub(payload_start),
     )?;
+    // Each entry's content is verified against this same manifest during extraction.
+    if options
+        .expected_manifest
+        .as_ref()
+        .is_some_and(|expected| expected != &manifest_sha256)
+    {
+        return Err(AppError::conflict(
+            "备份在预览后发生变化，请重新预览并确认。",
+        ));
+    }
     fs::create_dir_all(work_parent)?;
     let work_dir = work_parent.join(format!("{WORK_DIR_PREFIX}{}", uuid::Uuid::new_v4()));
     fs::create_dir(&work_dir)?;
@@ -1529,6 +1547,15 @@ pub(crate) fn ordinary_path(path: &Path) -> Result<(), AppError> {
                 };
                 #[cfg(not(windows))]
                 let redirected = metadata.file_type().is_symlink();
+                #[cfg(target_os = "macos")]
+                if redirected
+                    && matches!(ancestor.to_str(), Some("/tmp" | "/var"))
+                    && ancestor.canonicalize()?
+                        == Path::new("/private").join(ancestor.file_name().unwrap_or_default())
+                {
+                    // Standard macOS temporary roots only, never descendant aliases.
+                    continue;
+                }
                 if redirected {
                     return Err(AppError::validation(
                         "备份与恢复路径不得经过链接或重解析点。",
@@ -1875,7 +1902,14 @@ mod tests {
 
         let work_parent = temp_dir("work");
         let target = work_parent.join("library");
-        let options = RestoreOptions::default();
+        let mut options = RestoreOptions {
+            expected_manifest: Some("replaced".into()),
+            ..Default::default()
+        };
+        let stale = prepare_restore(&backup, &work_parent, &options).await;
+        assert!(matches!(stale, Err(e) if e.code=="CONFLICT"));
+        assert!(!target.exists());
+        options.expected_manifest = Some(preview.manifest_sha256);
         let prepared = prepare_restore(&backup, &work_parent, &options)
             .await
             .unwrap();
@@ -1981,6 +2015,7 @@ mod tests {
             &backup,
             &work_parent,
             &RestoreOptions {
+                expected_manifest: None,
                 passphrase: Some(Zeroizing::new("correct horse".into())),
                 restore_credentials: true,
                 allow_replace: false,

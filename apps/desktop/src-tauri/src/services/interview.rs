@@ -200,24 +200,29 @@ pub async fn create_interview_with(
             input.jd_summary, style, focus
         );
     }
-    let session = repo::interview::create(
+    if !(1..=20).contains(&input.total_rounds)
+        || !["technical", "hr", "pressure", "mixed"].contains(&input.mode.as_str())
+    {
+        return Err(AppError::validation("面试模式或轮次无效。"));
+    }
+    let mut messages = question_prompt(&input, 0);
+    let history_revision = super::adaptive::enrich(
         pool,
-        &repo::interview::NewSession {
-            case_id: input.case_id.clone().unwrap_or_default(),
-            target_role: input.target_role.clone(),
-            jd_summary: input.jd_summary.clone(),
-            mode: input.mode.clone(),
-            total_rounds: input.total_rounds,
-        },
+        authorized,
+        input.case_id.as_deref().unwrap_or_default(),
+        &input.jd_summary,
+        &mut messages,
     )
     .await?;
-    let messages = question_prompt(&input, 0);
     let (output, meta) = if let Some(llm) = llm {
         let (value, meta) = generate_json_with(
             llm,
             authorized,
             &messages,
-            &options("interview-question"),
+            &GenerateOptions {
+                history_revision,
+                ..options("interview-question")
+            },
             cancel,
             Some(pool),
             validate_question,
@@ -227,27 +232,35 @@ pub async fn create_interview_with(
     } else {
         return Err(AppError::internal("缺少模型传输。"));
     };
-    repo::interview::set_session_provenance(
+    let (question, local) = super::adaptive::opening(
         pool,
-        &session.id,
-        &meta.provider_id,
-        &meta.model,
-        INTERVIEW_QUESTION_PROMPT_VERSION,
-        "",
+        authorized,
+        input.case_id.as_deref().unwrap_or_default(),
+        &input.jd_summary,
+        output.question,
     )
     .await?;
-    repo::interview::add_round(
+    repo::interview::create_with_opening(
         pool,
-        &session.id,
-        &repo::interview::NewRound {
-            round_index: 0,
-            question: output.question,
+        &repo::interview::NewSession {
+            case_id: input.case_id.clone().unwrap_or_default(),
+            target_role: input.target_role.clone(),
+            jd_summary: input.jd_summary.clone(),
+            mode: input.mode.clone(),
+            total_rounds: input.total_rounds,
         },
+        Some(repo::interview::Opening {
+            question: &question,
+            provider: &meta.provider_id,
+            model: &meta.model,
+            prompt: if local {
+                "coach-question-v1"
+            } else {
+                INTERVIEW_QUESTION_PROMPT_VERSION
+            },
+        }),
     )
-    .await?;
-    repo::interview::get(pool, &session.id)
-        .await?
-        .ok_or_else(|| AppError::internal("面试会话创建后无法读取。"))
+    .await
 }
 
 pub async fn submit_answer(
@@ -294,7 +307,7 @@ pub async fn submit_answer_with(
     let needs_follow_up = input.round_index + 1 < session.total_rounds;
     let messages = evaluation_prompt(&session, &round, &input.answer, needs_follow_up);
     let llm = llm.ok_or_else(|| AppError::internal("缺少模型传输。"))?;
-    let (evaluation, meta) = generate_json_with(
+    let (mut evaluation, meta) = generate_json_with(
         llm,
         authorized,
         &messages,
@@ -304,6 +317,20 @@ pub async fn submit_answer_with(
         validate_evaluation,
     )
     .await?;
+    // Pick the next question only AFTER the blind evaluation. Never pass prior
+    // scores or answers to the grader, even if history sharing is allowed.
+    if needs_follow_up
+        && input.round_index == 0
+        && !evaluation.follow_up_question.trim().is_empty()
+        && super::adaptive::policy::history_allowed(pool, authorized).await?
+        && let Some((question, reason)) =
+            super::adaptive::follow_up(pool, &session.case_id, &input.answer, &round.question)
+                .await?
+    {
+        evaluation.follow_up_question = question;
+        evaluation.follow_up_reason = reason;
+        evaluation.follow_up_type = "clarify".into();
+    }
     if needs_follow_up && evaluation.follow_up_question.trim().is_empty() {
         return Err(AppError::new(
             "AI_OUTPUT_INVALID",
@@ -556,6 +583,7 @@ fn options(task_type: &str) -> GenerateOptions {
         temperature: Some(0.4),
         thinking: false,
         model_tier: "flash".into(),
+        history_revision: None,
     }
 }
 

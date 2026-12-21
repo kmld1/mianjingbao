@@ -21,7 +21,7 @@ use crate::error::AppError;
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 /// 本程序支持的最高迁移版本。与 `migrations/` 文件名前缀保持一致。
-pub const APP_SCHEMA_VERSION: i64 = 10;
+pub const APP_SCHEMA_VERSION: i64 = 11;
 
 /// 统一时间戳：UTC ISO-8601 毫秒 + `+00:00`。
 pub fn now_iso() -> String {
@@ -313,6 +313,10 @@ impl LibraryManager {
             let database_path = target_dir.join(&applied.database_file);
             backup::verify_database_file(&database_path, Some(applied.schema_version), Some(&applied.counts)).await?;
             let opened = candidate.insert(Database::open(&database_path).await?);
+            // A restored grant must never silently re-authorize outbound calls.
+            sqlx::query("DELETE FROM provider_grant").execute(opened.pool()).await.map_err(map_sqlx)?;
+            sqlx::query("DELETE FROM app_config WHERE key IN ('ai.mode','ai.active_provider')").execute(opened.pool()).await.map_err(map_sqlx)?;
+            sqlx::query("UPDATE app_config SET value=json_set(value,'$.cloudConsent',json('false'),'$.enabled',json('false')) WHERE key GLOB 'ai.provider.*'").execute(opened.pool()).await.map_err(map_sqlx)?;
             sqlx::query("INSERT INTO library_meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
                 .bind(LIBRARY_ID_KEY)
                 .bind(&restored_id)
@@ -595,6 +599,9 @@ impl Database {
 
     async fn prepare(pool: SqlitePool, path: PathBuf) -> Result<Self, AppError> {
         guard_newer_than_app(&pool).await?;
+        if path.is_absolute() {
+            protect_upgrade(&pool, &path).await?;
+        }
         MIGRATOR.run(&pool).await.map_err(|err| {
             AppError::database(format!("本地资料库迁移失败：{}", migrate_error_kind(&err)))
         })?;
@@ -708,6 +715,63 @@ async fn ensure_owner(pool: &SqlitePool) -> Result<(), AppError> {
     .execute(pool)
     .await
     .map_err(map_sqlx)?;
+    Ok(())
+}
+
+// SQLx migrates tables in place. Keep a verified, recoverable pre-upgrade database
+// next to the library; the forward migration does not change reports or attachments.
+async fn protect_upgrade(pool: &SqlitePool, path: &Path) -> Result<(), AppError> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='_sqlx_migrations')",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(map_sqlx)?;
+    if !exists {
+        return Ok(());
+    }
+    let version: i64 = sqlx::query_scalar("SELECT coalesce(max(version),0) FROM _sqlx_migrations")
+        .fetch_one(pool)
+        .await
+        .map_err(map_sqlx)?;
+    if !(1..APP_SCHEMA_VERSION).contains(&version) {
+        return Ok(());
+    }
+    let root = path
+        .parent()
+        .ok_or_else(|| AppError::validation("资料库位置无效。"))?;
+    let dir = root.join("backups");
+    crate::backup::ordinary_path(&dir)?;
+    std::fs::create_dir_all(&dir)?;
+    let name = format!("before-v{version}-{}", uuid::Uuid::new_v4());
+    if version == 10 {
+        crate::backup::create_backup(
+            pool,
+            path,
+            root,
+            &root.join("reports"),
+            &dir.join(format!("{name}.mjbbackup")),
+            &crate::backup::BackupOptions {
+                include_credentials: false,
+                passphrase: None,
+                preferences_path: None,
+            },
+            None,
+        )
+        .await?;
+    } else {
+        let dest = dir.join(format!("{name}.db"));
+        crate::backup::snapshot_database(pool, &dest).await?;
+        let copy = crate::backup::open_readonly(&dest).await?;
+        let integrity: String = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_one(&copy)
+            .await
+            .map_err(map_sqlx)?;
+        copy.close().await;
+        if integrity != "ok" {
+            return Err(AppError::database("升级前副本未通过完整性检查。"));
+        }
+    }
     Ok(())
 }
 

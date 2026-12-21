@@ -62,15 +62,38 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         && window.label() == MAIN
     {
         api.prevent_close();
+        // Keep the live WebView and drafts in the Dock. Quit still drains all writes.
+        #[cfg(target_os = "macos")]
+        {
+            crate::speech::abort();
+            let _ = window.emit_to(EventTarget::webview_window(MAIN), "mjb:stop-audio", ());
+            if window.hide().is_ok() {
+                return;
+            }
+        }
         request_close(window.app_handle());
     }
 }
 
 pub fn on_app_event(app: &AppHandle, event: RunEvent) {
+    #[cfg(target_os = "macos")]
+    if matches!(event, RunEvent::Reopen { .. }) {
+        crate::mac_menu::reveal(app);
+    }
     if let RunEvent::ExitRequested { api, .. } = event
         && app.get_webview_window(MAIN).is_some()
     {
+        #[cfg(target_os = "macos")]
+        if app
+            .state::<CloseCoordinator>()
+            .lock()
+            .is_ok_and(|state| state.destroying)
+        {
+            return;
+        }
         api.prevent_exit();
+        #[cfg(target_os = "macos")]
+        crate::mac_menu::reveal(app);
         request_close(app);
     }
 }
@@ -103,6 +126,10 @@ pub fn complete_window_close(
     if allow && window.destroy().is_err() {
         state.lock()?.destroying = false;
         return Err(AppError::platform("无法关闭窗口，请重试。"));
+    }
+    #[cfg(target_os = "macos")]
+    if allow {
+        window.app_handle().exit(0);
     }
     Ok(())
 }

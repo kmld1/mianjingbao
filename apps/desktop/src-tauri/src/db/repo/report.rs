@@ -42,7 +42,7 @@ fn file_name(id: &str) -> String {
     format!("{id}.md")
 }
 
-fn report_path(dir: &Path, name: &str) -> Result<std::path::PathBuf, AppError> {
+pub(crate) fn report_path(dir: &Path, name: &str) -> Result<std::path::PathBuf, AppError> {
     let mut parts = Path::new(name).components();
     if !matches!(
         (parts.next(), parts.next()),
@@ -373,7 +373,7 @@ pub async fn list(
     };
     let rows = sqlx::query(sql)
         .bind(OWNER_ID)
-        .bind(limit.clamp(1, 500))
+        .bind(limit.clamp(1, 1000))
         .fetch_all(pool)
         .await
         .map_err(map_sqlx)?;

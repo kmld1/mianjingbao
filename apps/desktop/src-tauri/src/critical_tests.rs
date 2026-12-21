@@ -260,6 +260,7 @@ async fn cross_resource_worker(root: &Path, action: &str) {
                 &crate::backup::RestoreOptions {
                     allow_replace: true,
                     restore_credentials: true,
+                    expected_manifest: None,
                     passphrase: Some(zeroize::Zeroizing::new(
                         "passphrase for synthetic test data".into(),
                     )),

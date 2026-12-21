@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// 契约版本。与 TypeScript 侧 `CONTRACT_VERSION` 保持一致。
-pub const CONTRACT_VERSION: &str = "mjb-next/1";
+pub const CONTRACT_VERSION: &str = "mjb-next/2";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -269,7 +269,7 @@ mod tests {
         };
         let json = serde_json::to_string(&info).unwrap();
         assert!(json.contains("\"tauriVersion\""));
-        assert!(json.contains("\"contractVersion\":\"mjb-next/1\""));
+        assert!(json.contains("\"contractVersion\":\"mjb-next/2\""));
     }
 
     #[test]

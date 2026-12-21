@@ -31,6 +31,9 @@ pub struct GenerateOptions {
     pub temperature: Option<f64>,
     pub thinking: bool,
     pub model_tier: String,
+    /// The database snapshot used for optional past examples and preferences.
+    /// This signal is never inferred by scanning user-supplied prompt text.
+    pub history_revision: Option<i64>,
 }
 
 impl Default for GenerateOptions {
@@ -42,6 +45,7 @@ impl Default for GenerateOptions {
             temperature: Some(0.2),
             thinking: false,
             model_tier: "flash".into(),
+            history_revision: None,
         }
     }
 }
@@ -113,6 +117,22 @@ where
     let mut last_error: Option<AiError> = None;
     let mut last_raw_text = String::new();
     let base_messages = messages.to_vec();
+    let history = options.history_revision.is_some() || options.task_type == "training-variant";
+    let policy = async || -> Result<(), AppError> {
+        if let Some(db) = pool {
+            crate::services::adaptive::policy::check_revision(db, options.history_revision).await?;
+        }
+        if let Some(endpoint) = llm.endpoint() {
+            if endpoint != &authorized.base_url {
+                return Err(AppError::new("AI_PERMISSION_REQUIRED", "模型来源已变化。"));
+            }
+            let db =
+                pool.ok_or_else(|| AppError::new("AI_PERMISSION_REQUIRED", "缺少授权资料库。"))?;
+            crate::services::adaptive::policy::check(db, authorized, &options.task_type, history)
+                .await?;
+        }
+        Ok(())
+    };
 
     for attempt in 1..=(MAX_REPAIR_ROUNDS as usize + 1) {
         let request = ChatRequest {
@@ -139,6 +159,7 @@ where
         if *cancel_rx.borrow() {
             return Err(AiError::new(AiErrorCode::Aborted).into_app_error());
         }
+        policy().await?;
         let stream_result = llm.stream_chat(&request, cancel_rx).await;
         let mut receiver = match stream_result {
             Ok(receiver) => receiver,
@@ -210,6 +231,10 @@ where
             return Err(error.into_app_error());
         }
 
+        policy().await?;
+        if cancel.as_ref().is_some_and(|rx| *rx.borrow()) {
+            return Err(AiError::new(AiErrorCode::Aborted).into_app_error());
+        }
         let parsed = parse_value(&text).and_then(|value| {
             validate(&value)
                 .map_err(|message| AiError::new(AiErrorCode::OutputInvalid).with_message(message))
@@ -279,6 +304,9 @@ async fn log_attempt(
     attempt: usize,
     elapsed: Duration,
 ) {
+    if options.task_type == crate::services::adaptive::temporary::TASK {
+        return;
+    }
     let Some(pool) = pool else {
         return;
     };
@@ -334,6 +362,25 @@ pub async fn generate_text_with(
         json_mode: false,
         thinking: options.thinking,
     };
+    let check = async || -> Result<(), AppError> {
+        if let Some(endpoint) = llm.endpoint() {
+            if endpoint != &authorized.base_url {
+                return Err(AppError::new("AI_PERMISSION_REQUIRED", "模型来源已变化。"));
+            }
+            let db =
+                pool.ok_or_else(|| AppError::new("AI_PERMISSION_REQUIRED", "缺少授权资料库。"))?;
+            crate::services::adaptive::policy::check_revision(db, options.history_revision).await?;
+            crate::services::adaptive::policy::check(
+                db,
+                authorized,
+                &options.task_type,
+                options.history_revision.is_some(),
+            )
+            .await?;
+        }
+        Ok(())
+    };
+    check().await?;
     let (keep_tx, rx) = watch::channel(false);
     drop(keep_tx);
     let mut receiver = llm
@@ -350,6 +397,7 @@ pub async fn generate_text_with(
             StreamEvent::Finished(reason) => finish = reason,
         }
     }
+    check().await?;
     ensure_complete(finish.as_deref()).map_err(AiError::into_app_error)?;
     let mut totals = UsageTotals::default();
     totals.add(&usage);
@@ -388,6 +436,7 @@ pub async fn connection_test(
     pool: &SqlitePool,
     store: &dyn SecretStore,
     provider_id: &str,
+    cancel: Option<watch::Receiver<bool>>,
 ) -> Result<String, AppError> {
     let authorized = authorize(pool, store, provider_id).await?;
     let transport = Transport::new(
@@ -397,22 +446,53 @@ pub async fn connection_test(
         authorized.scope,
     )
     .with_timeout(Duration::from_secs(20));
-    let completion = transport
-        .complete(&ChatRequest {
-            model: authorized.model.clone(),
-            messages: vec![ChatMessage {
-                role: "user".into(),
-                content: "ping".into(),
-            }],
-            temperature: None,
-            max_tokens: Some(8),
-            json_mode: false,
-            thinking: false,
-        })
-        .await
-        .map_err(AiError::into_app_error)?;
-    ensure_complete(completion.finish_reason.as_deref()).map_err(AiError::into_app_error)?;
-    Ok(completion.text.chars().take(80).collect())
+    let started = Instant::now();
+    let request = ChatRequest {
+        model: authorized.model.clone(),
+        messages: vec![ChatMessage {
+            role: "user".into(),
+            content: "ping. Reply with only pong.".into(),
+        }],
+        temperature: None,
+        max_tokens: Some(64),
+        json_mode: false,
+        thinking: false,
+    };
+    let options = GenerateOptions {
+        task_type: "connection-test".into(),
+        ..Default::default()
+    };
+    let (_keep_tx, rx) = watch::channel(false);
+    let mut cancel = cancel.unwrap_or(rx);
+    crate::services::adaptive::policy::check(pool, &authorized, &options.task_type, false).await?;
+    let result = tokio::select! {
+        biased;
+        ()=super::transport::wait_for_cancellation(&mut cancel)=>Err(AiError::new(AiErrorCode::Aborted)),
+        result=transport.complete(&request)=>result,
+    };
+    let checked = result.and_then(|reply| {
+        ensure_complete(reply.finish_reason.as_deref())?;
+        if reply.text.trim().is_empty() {
+            return Err(AiError::new(AiErrorCode::OutputInvalid));
+        }
+        Ok(reply.usage)
+    });
+    let code = checked.as_ref().err().map_or("", |err| err.code.as_str());
+    log_attempt(
+        Some(pool),
+        &authorized,
+        &options,
+        &checked.clone().unwrap_or_default(),
+        checked.is_ok(),
+        code,
+        1,
+        started.elapsed(),
+    )
+    .await;
+    checked.map_err(AiError::into_app_error)?;
+    crate::services::adaptive::policy::check(pool, &authorized, &options.task_type, false).await?;
+    // An endpoint can return arbitrary content. Never reflect it into Settings.
+    Ok("ok".into())
 }
 
 /// 模型列表不可用时不清空已保存配置。

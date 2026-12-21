@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { ScheduleDialog } from "@/coach/practice";
 import { PageHeader } from "@/components/ui/page-header";
 import { ModelSetupNotice } from "@/components/business/model-source-field";
 import { Button } from "@/components/ui/button";
@@ -140,6 +141,7 @@ const emptyStory: SaveStarStoryInput = {
 };
 
 export function AssetsPage() {
+  const [drill, setDrill] = useState<{source: "debrief" | "outcome"; id: string; quote: string}>();
   const { t, locale } = useI18n();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -408,6 +410,8 @@ export function AssetsPage() {
 
   return (
     <div className="mjb-page">
+      {drill && <ScheduleDialog source={drill.source} sourceId={drill.id} initial={drill.quote}
+        title={t("desktop.practiceThisSetback")} onClose={() => setDrill(undefined)} />}
       <PageHeader title={t("pages.assets.title")} description={t("pages.assets.description")} />
       {error && <p className="mjb-note" data-tone="danger" role="alert">{error}</p>}
 
@@ -550,6 +554,9 @@ export function AssetsPage() {
                     </p>
                   </div>
                   <div className="mjb-business-actions">
+                    {item.summary && <Button size="sm" onClick={() => setDrill({source: "outcome", id: item.id, quote: item.summary.slice(0,600)})}>
+                      {t("desktop.reviewTomorrow")}
+                    </Button>}
                     <Button variant="ghost" size="sm" onClick={() => {
                       setOutcome({ id: item.id, company: item.company, role: item.role, round: item.round,
                         outcome: item.outcome, summary: item.summary, detail: item.detail });
@@ -636,6 +643,9 @@ export function AssetsPage() {
                     </p>
                   </div>
                   <div className="mjb-business-actions">
+                    {item.summary && <Button size="sm" onClick={() => setDrill({source: "debrief", id: item.id, quote: item.summary.slice(0,600)})}>
+                      {t("desktop.reviewTomorrow")}
+                    </Button>}
                     <Button variant="ghost" size="sm" loading={busy === `memory-${item.id}`}
                       disabled={stringsOf(objectOf(item.detail).evidenceIds).length === 0}
                       title={stringsOf(objectOf(item.detail).evidenceIds).length === 0 ? t("business.debriefNeedEvidence") : undefined}

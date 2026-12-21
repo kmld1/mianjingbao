@@ -1,11 +1,7 @@
 name: Native portability
 
 on:
-  push:
-    branches: [main, feat/macos-adaptive-coach]
-    paths:
-      - .github/workflows/portability.yml
-      - scripts/desktop-portability.mjs
+  workflow_call:
   workflow_dispatch:
 
 permissions:

@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import {PracticeReview} from "@/coach/practice";
+import {useCoach, refreshCoach} from "@/coach/use-coach";
+import {CasePicker} from "@/coach/recommendation";
+import {useAnswer} from "@/coach/use-answer";
+import {AnswerStatus} from "@/coach/answer-status";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -11,7 +16,7 @@ import { Sheet } from "@/components/ui/sheet";
 import { ReportView } from "@/components/ui/report-view";
 import { VoiceInput, VoiceOutput } from "@/components/voice/voice-controls";
 import { RoleTaskResultView } from "@/components/business/role-task-result";
-import { ModelSetupNotice, ModelSourceField } from "@/components/business/model-source-field";
+import { ModelSourceField } from "@/components/business/model-source-field";
 import { localizedError, useI18n } from "@/i18n";
 import { difficultyLabel, levelLabel, skillLabel, statusLabel } from "@/i18n/labels";
 import {
@@ -38,7 +43,7 @@ function newRequestId(): string {
 
 export function TrainingCenterPage() {
   const { t, locale } = useI18n();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearch] = useSearchParams();
   const [tasks, setTasks] = useState<TrainingTask[]>([]);
   const [skills, setSkills] = useState<SkillRow[]>([]);
   const [settings, setSettings] = useState<AiSettings | null>(null);
@@ -54,7 +59,11 @@ export function TrainingCenterPage() {
   const [questionText, setQuestionText] = useState("");
   const [difficulty, setDifficulty] = useState("medium");
   const [priority, setPriority] = useState("medium");
-  const [answer, setAnswer] = useState("");
+  const coach = useCoach(active?.caseId || undefined);
+  const practice = [...(coach.data?.recent || []), ...(coach.data?.scheduled || [])].find(item => item.id === active?.id);
+  const editable = !!active && ["pending", "active"].includes(active.status);
+  const draft = useAnswer("training", editable ? active.id : undefined);
+  const {answer, setAnswer, followUps, setFollowUps} = draft;
   const [busy, setBusy] = useState(false);
   const [variantBusy, setVariantBusy] = useState(false);
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
@@ -64,7 +73,6 @@ export function TrainingCenterPage() {
   const [reportBusy, setReportBusy] = useState(false);
   const [roleResult, setRoleResult] = useState<RoleTaskResult | null>(null);
   const [roleResultBusy, setRoleResultBusy] = useState(false);
-  const [followUps, setFollowUps] = useState("");
 
   const load = useCallback(async () => {
     if (!isTauri()) {
@@ -114,7 +122,7 @@ export function TrainingCenterPage() {
 
   useEffect(() => {
     const id = searchParams.get("task");
-    if (!id || !isTauri()) return;
+    if (!id || !isTauri()) {setActive(null); return;}
     let cancelled = false;
     extendedIpc.training
       .get(id)
@@ -132,10 +140,13 @@ export function TrainingCenterPage() {
   const providers = useMemo(() => settings?.providers ?? [], [settings]);
 
   const create = async () => {
+    if (draft.request) return;
     setStatus("saving");
     setError(null);
     try {
+      await draft.flush();
       const task = await extendedIpc.training.create({
+        caseId: coach.data?.caseId || undefined,
         title,
         targetWeakness: weakness,
         skillKey,
@@ -158,19 +169,22 @@ export function TrainingCenterPage() {
       setError(t("business.noProvider"));
       return;
     }
+    const requestId = newRequestId();
+    if (!(await draft.start(requestId))) return;
     setVariantBusy(true);
     setError(null);
     try {
       const task = await extendedIpc.training.generateVariant({
         parentId: active.id,
         providerId,
-        requestId: newRequestId(),
+        requestId,
       });
       setActive(task);
       await load();
     } catch (caught) {
       setError(messageOf(caught, t("business.variantFailed")));
     } finally {
+      draft.finish();
       setVariantBusy(false);
     }
   };
@@ -184,6 +198,8 @@ export function TrainingCenterPage() {
       setError(t("business.answerRequired"));
       return;
     }
+    const requestId = newRequestId();
+    if (!draft.ready || !(await draft.start(requestId))) return;
     setBusy(true);
     setError(null);
     try {
@@ -196,27 +212,26 @@ export function TrainingCenterPage() {
             .map((line) => line.trim())
             .filter(Boolean),
           providerId,
-          requestId: newRequestId(),
+          requestId,
           locale,
         });
         setActive(outcome.task);
         setRoleResult(outcome.result);
-        setAnswer("");
-        setFollowUps("");
       } else {
         const task = await extendedIpc.training.evaluate({
           taskId: active.id,
           answer,
           providerId,
-          requestId: newRequestId(),
+          requestId,
         });
         setActive(task);
-        setAnswer("");
       }
+      refreshCoach();
       await load();
     } catch (caught) {
       setError(messageOf(caught, t("business.analysisFailed")));
     } finally {
+      draft.finish();
       setBusy(false);
     }
   };
@@ -234,6 +249,7 @@ export function TrainingCenterPage() {
     setError(null);
     setGeneration(null);
     try {
+      await draft.flush();
       const outcome = await extendedIpc.training.generate({
         skillKeys: selectedSkills,
         priority: "high",
@@ -279,7 +295,7 @@ export function TrainingCenterPage() {
 
   return (
     <div className="mjb-page">
-      <PageHeader title={t("business.trainingTitle")} description={t("business.trainingDescription")} />
+      <PageHeader title={t("business.trainingTitle")} actions={<CasePicker coach={coach} disabled={!!draft.request || !!active?.caseId} />} />
 
       {!isTauri() ? (
         <EmptyState title={t("common.offline")} description={t("errors.notInDesktop")} />
@@ -287,6 +303,117 @@ export function TrainingCenterPage() {
         <p className="mjb-note" aria-busy="true">{t("common.loading")}</p>
       ) : (
         <>
+          {error && <p className="mjb-note" data-tone="danger" role="alert">{error}</p>}
+          {coach.error && <p className="mjb-note" data-tone="danger" role="alert">{coach.error}</p>}
+          {editable && !draft.ready && !draft.error && <p aria-busy="true">{t("common.loading")}</p>}
+          {active && (!editable || draft.ready || !!draft.error) && (
+            <section className="mjb-section" aria-labelledby="training-active">
+              <h2 id="training-active" className="mjb-section-title">{active.title}</h2>
+              <p>{active.questionText}</p>
+              {practice && <PracticeReview coach={coach} task={practice} />}
+              <p className="mjb-business-muted">
+                {skillLabel(t, active.skillKey)} · {difficultyLabel(t, active.difficulty)} · {statusLabel(t, active.status)}
+                {active.questionKind === "role-task"
+                  ? ` · ${t("business.roleTaskDedicatedRubric")}`
+                  : ""}
+                {active.status === "completed" ? ` · ${active.postScore} / 100` : ""}
+              </p>
+              {active.status !== "skipped" && <ModelSourceField value={providerId} onChange={setProviderId} providers={providers} />}
+              {editable && (
+                <div className="mjb-business-form">
+                  <div className="mjb-business-toolbar">
+                    <VoiceOutput key={"out-" + active.id} locale={locale} text={active.questionText} />
+                    <VoiceInput
+                      key={"in-" + active.id}
+                      locale={locale}
+                      disabled={busy || !draft.ready}
+                      onTranscript={draft.append}
+                    />
+                  </div>
+                  <Field label={t("business.answer")}>
+                    <Textarea
+                      rows={6}
+                      disabled={!draft.ready || busy}
+                      value={answer}
+                      onChange={(event) => setAnswer(event.target.value)}
+                    />
+                  </Field>
+                  {active.questionKind === "role-task" && (
+                    <Field label={t("business.roleTaskFollowUps")}>
+                      <Textarea
+                        rows={3}
+                        disabled={!draft.ready || busy}
+                        value={followUps}
+                        onChange={(event) => setFollowUps(event.target.value)}
+                        placeholder={t("business.roleTaskFollowUpsHint")}
+                      />
+                    </Field>
+                  )}
+                  <div className="mjb-business-toolbar">
+                    {active.status === "pending" && (
+                      <Button
+                        variant="secondary"
+                        disabled={busy} onClick={() => void extendedIpc.training.start(active.id).then(setActive).catch(e => setError(messageOf(e, t("business.saveFailed"))))}
+                      >
+                        {t("business.startTraining")}
+                      </Button>
+                    )}
+                    <Button variant="primary" loading={busy} disabled={!draft.ready || !answer.trim() || !providerId} onClick={() => void evaluate()}>
+                      {active.questionKind === "role-task"
+                        ? t("business.roleTaskSubmit")
+                        : t("business.submitTraining")}
+                    </Button>
+                  </div>
+                  <AnswerStatus draft={draft} />
+                </div>
+              )}
+              {active.status === "completed" && active.questionKind === "role-task" && (
+                <div>
+                  {roleResultBusy ? (
+                    <p className="mjb-note" aria-busy="true">{t("common.loading")}</p>
+                  ) : roleResult ? (
+                    <RoleTaskResultView result={roleResult} />
+                  ) : (
+                    <p className="mjb-note" data-tone="warning">{t("business.roleResultMissing")}</p>
+                  )}
+                  <Button variant="ghost" loading={reportBusy} onClick={() => void openReport(active.id)}>
+                    {t("business.viewReport")}
+                  </Button>
+                </div>
+              )}
+              {active.status === "completed" && active.questionKind !== "role-task" && (
+                <div>
+                  <p className="mjb-business-score">{active.postScore} <span className="mjb-business-muted">/ 100</span></p>
+                  <p>{active.feedback}</p>
+                  {variantBusy && <AnswerStatus draft={draft} />}
+                  <p className="mjb-business-muted">{active.nextAction}</p>
+                  <Button
+                    variant="secondary"
+                    onClick={() => void extendedIpc.training.retest(active.id).then((task) => { void openTask(task); void load(); }).catch(e => setError(messageOf(e, t("business.saveFailed"))))}
+                  >
+                    {t("business.retest")}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    loading={variantBusy}
+                    disabled={!providerId}
+                    onClick={() => void generateVariant()}
+                  >
+                    {t("business.variantGenerate")}
+                  </Button>
+                  {!providerId && (
+                    <p className="mjb-note" data-tone="warning">{t("business.variantProviderHint")}</p>
+                  )}
+                  <Button variant="ghost" loading={reportBusy} onClick={() => void openReport(active.id)}>
+                    {t("business.viewReport")}
+                  </Button>
+                </div>
+              )}
+            </section>
+          )}
+
+          <details className="mjb-fold">
+            <summary>{t("business.newTraining")}</summary>
           <section className="mjb-section" aria-labelledby="training-new">
             <h2 id="training-new" className="mjb-section-title">{t("business.newTraining")}</h2>
             <div className="mjb-business-form">
@@ -300,8 +427,7 @@ export function TrainingCenterPage() {
                 <Input value={weakness} onChange={(event) => setWeakness(event.target.value)} />
               </Field>
               <Field label={t("business.question")}>
-                <textarea
-                  className="mjb-ui-textarea"
+                <Textarea
                   rows={4}
                   value={questionText}
                   onChange={(event) => setQuestionText(event.target.value)}
@@ -328,15 +454,48 @@ export function TrainingCenterPage() {
                   ]}
                 />
               </Field>
-              <ModelSourceField value={providerId} onChange={setProviderId} providers={providers} />
               <div className="mjb-business-toolbar">
-                <Button variant="primary" loading={status === "saving"} onClick={() => void create()}>
+                <Button variant={active ? "secondary" : "primary"} disabled={!!draft.request} loading={status === "saving"} onClick={() => void create()}>
                   {t("business.newTraining")}
                 </Button>
                 {status !== "idle" && <InlineStatus status={status} />}
               </div>
             </div>
-            {error && <p className="mjb-note" data-tone="danger" role="alert">{error}</p>}
+          </section>
+
+          </details>
+          <section className="mjb-section" aria-labelledby="training-list">
+            <h2 id="training-list" className="mjb-section-title">{t("business.trainingTitle")}</h2>
+            {tasks.length === 0 ? (
+              <EmptyState title={t("business.trainingEmpty")} description={t("business.trainingDescription")} />
+            ) : (
+              <ul className="mjb-ui-list">
+                {tasks.map((task) => (
+                  <li className="mjb-ui-list-item" key={task.id}>
+                    <div>
+                      <strong>{task.title}</strong>
+                      <p className="mjb-business-muted">
+                        {skillLabel(t, task.skillKey)} · {statusLabel(t, task.status)} · {difficultyLabel(t, task.difficulty)}
+                        {task.questionKind === "role-task" ? ` · ${t("business.roleTaskLabel")}` : ""}
+                        {task.status === "completed" ? ` · ${task.postScore} / 100` : ""}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      disabled={!!draft.request}
+                      onClick={() => setSearch({task: task.id})}
+                    >
+                      {t("business.edit")}
+                    </Button>
+                    {task.status === "completed" && (
+                      <Button size="sm" variant="ghost" onClick={() => void openReport(task.id)}>
+                        {t("business.viewReport")}
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           <section className="mjb-section" aria-labelledby="training-generate">
@@ -366,9 +525,9 @@ export function TrainingCenterPage() {
             )}
             <div className="mjb-business-toolbar">
               <Button
-                variant="primary"
+                variant="secondary"
                 loading={generating}
-                disabled={selectedSkills.length === 0}
+                disabled={!!draft.request || selectedSkills.length === 0}
                 onClick={() => void generate()}
               >
                 {t("business.generateAction")}
@@ -390,143 +549,6 @@ export function TrainingCenterPage() {
                   </ul>
                 )}
               </div>
-            )}
-          </section>
-
-          {active && (
-            <section className="mjb-section" aria-labelledby="training-active">
-              <h2 id="training-active" className="mjb-section-title">{active.title}</h2>
-              <p>{active.questionText}</p>
-              <p className="mjb-business-muted">
-                {skillLabel(t, active.skillKey)} · {difficultyLabel(t, active.difficulty)} · {statusLabel(t, active.status)}
-                {active.questionKind === "role-task"
-                  ? ` · ${t("business.roleTaskDedicatedRubric")}`
-                  : ""}
-                {active.status === "completed" ? ` · ${active.postScore} / 100` : ""}
-              </p>
-              {active.status !== "completed" && (
-                <div className="mjb-business-form">
-                  <div className="mjb-business-toolbar">
-                    <VoiceOutput key={active.id} locale={locale} text={active.questionText} />
-                    <VoiceInput
-                      key={active.id}
-                      locale={locale}
-                      onTranscript={(text) =>
-                        setAnswer((current) => (current ? `${current}\n${text}` : text))
-                      }
-                    />
-                  </div>
-                  <Field label={t("business.answer")}>
-                    <Textarea
-                      rows={6}
-                      value={answer}
-                      onChange={(event) => setAnswer(event.target.value)}
-                    />
-                  </Field>
-                  {active.questionKind === "role-task" && (
-                    <Field label={t("business.roleTaskFollowUps")}>
-                      <Textarea
-                        rows={3}
-                        value={followUps}
-                        onChange={(event) => setFollowUps(event.target.value)}
-                        placeholder={t("business.roleTaskFollowUpsHint")}
-                      />
-                    </Field>
-                  )}
-                  <div className="mjb-business-toolbar">
-                    {active.status === "pending" && (
-                      <Button
-                        variant="secondary"
-                        onClick={() => void extendedIpc.training.start(active.id).then(setActive)}
-                      >
-                        {t("business.startTraining")}
-                      </Button>
-                    )}
-                    <Button variant="primary" loading={busy} onClick={() => void evaluate()}>
-                      {active.questionKind === "role-task"
-                        ? t("business.roleTaskSubmit")
-                        : t("business.submitTraining")}
-                    </Button>
-                  </div>
-                  {!providerId && <ModelSetupNotice />}
-                </div>
-              )}
-              {active.status === "completed" && active.questionKind === "role-task" && (
-                <div>
-                  {roleResultBusy ? (
-                    <p className="mjb-note" aria-busy="true">{t("common.loading")}</p>
-                  ) : roleResult ? (
-                    <RoleTaskResultView result={roleResult} />
-                  ) : (
-                    <p className="mjb-note" data-tone="warning">{t("business.roleResultMissing")}</p>
-                  )}
-                  <Button variant="ghost" loading={reportBusy} onClick={() => void openReport(active.id)}>
-                    {t("business.viewReport")}
-                  </Button>
-                </div>
-              )}
-              {active.status === "completed" && active.questionKind !== "role-task" && (
-                <div>
-                  <p className="mjb-business-score">{active.postScore} <span className="mjb-business-muted">/ 100</span></p>
-                  <p>{active.feedback}</p>
-                  <p className="mjb-business-muted">{active.nextAction}</p>
-                  <Button
-                    variant="secondary"
-                    onClick={() => void extendedIpc.training.retest(active.id).then((task) => { void openTask(task); void load(); })}
-                  >
-                    {t("business.retest")}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    loading={variantBusy}
-                    disabled={!providerId}
-                    onClick={() => void generateVariant()}
-                  >
-                    {t("business.variantGenerate")}
-                  </Button>
-                  {!providerId && (
-                    <p className="mjb-note" data-tone="warning">{t("business.variantProviderHint")}</p>
-                  )}
-                  <Button variant="ghost" loading={reportBusy} onClick={() => void openReport(active.id)}>
-                    {t("business.viewReport")}
-                  </Button>
-                </div>
-              )}
-            </section>
-          )}
-
-          <section className="mjb-section" aria-labelledby="training-list">
-            <h2 id="training-list" className="mjb-section-title">{t("business.trainingTitle")}</h2>
-            {tasks.length === 0 ? (
-              <EmptyState title={t("business.trainingEmpty")} description={t("business.trainingDescription")} />
-            ) : (
-              <ul className="mjb-ui-list">
-                {tasks.map((task) => (
-                  <li className="mjb-ui-list-item" key={task.id}>
-                    <div>
-                      <strong>{task.title}</strong>
-                      <p className="mjb-business-muted">
-                        {skillLabel(t, task.skillKey)} · {statusLabel(t, task.status)} · {difficultyLabel(t, task.difficulty)}
-                        {task.questionKind === "role-task" ? ` · ${t("business.roleTaskLabel")}` : ""}
-                        {task.status === "completed" ? ` · ${task.postScore} / 100` : ""}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      onClick={() =>
-                        void extendedIpc.training.get(task.id).then((value) => openTask(value))
-                      }
-                    >
-                      {t("business.edit")}
-                    </Button>
-                    {task.status === "completed" && (
-                      <Button size="sm" variant="ghost" onClick={() => void openReport(task.id)}>
-                        {t("business.viewReport")}
-                      </Button>
-                    )}
-                  </li>
-                ))}
-              </ul>
             )}
           </section>
 

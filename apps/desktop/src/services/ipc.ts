@@ -1,6 +1,7 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   COMMANDS,
+  type CoachView, type CoachAction, type ReportSource, type ProviderPurpose,
   validateWorkspaceSession,
   type Accent,
   type AccentPreference,
@@ -23,6 +24,45 @@ import {
  * - 浏览器直接打开（无 Tauri）时返回明确的 PLATFORM_ERROR，不静默伪造数据。
  * - 禁止在此拼接 SQL、读取文件或密钥。
  */
+
+export const dictation = {
+  start: (token:number,language:string,receive:(value:{status:number;text:string})=>void) => {
+    const events = new Channel<{status:number;text:string}>();
+    events.onmessage = receive;
+    return call<void>(COMMANDS.beginDictation, {token,language,events});
+  },
+  end: (token:number,discard:boolean) => call<void>(COMMANDS.endDictation, {token,discard}),
+};
+
+export const desktopFiles = {
+  choose: (kind: "folder" | "legacy" | "backup" | "restore") =>
+    call<string | null>(COMMANDS.pickLocalPath, {kind}),
+  export: (title: string, markdown: string) => call<boolean>(COMMANDS.exportMarkdown, {title, markdown}),
+  reveal: (id: string) => call<void>(COMMANDS.revealReport, {id}),
+};
+
+export interface CoachMemory {
+  item: MemoryItem;
+  valid: boolean;
+  resumeId: string | null;
+  resumeVersion: string | null;
+  quote: string | null;
+  sources: {id: string; kind: string; taskId: string; question: string | null; answer: string | null; time: string}[];
+}
+
+export const coachIpc = {
+  temporary: (input:{requestId:string; providerId:string; question:string; answer:string; language:string}) =>
+    call<{question:string;feedback:string}>(COMMANDS.privatePractice,{input}),
+  memories: ({libraryId,caseId,revision}: CoachView,query:string,offset:number,unassigned:boolean) =>
+    call<CoachMemory[]>(COMMANDS.coachMemories, {input:{libraryId,caseId,revision,query,offset,unassigned}}),
+  sources: (reportId: string) => call<ReportSource[]>(COMMANDS.coachSources, {reportId}),
+  view: (caseId?: string, query?: string) =>
+    call<CoachView>(COMMANDS.coachView, { caseId, query }),
+  change: ({libraryId, caseId, revision}: CoachView, action: CoachAction) =>
+    call<string | null>(COMMANDS.coachAction, { input: { libraryId, caseId, revision, action } }),
+  purposes: (providerId: string, endpoint: string) =>
+    call<ProviderPurpose[]>(COMMANDS.providerPurposes, {providerId, endpoint}),
+};
 
 export class IpcError extends Error {
   readonly code: AppErrorCode;
@@ -1007,6 +1047,7 @@ export interface ObjectResolution {
 }
 
 export interface BackupPreview {
+  manifestSha256: string;
   formatVersion: number;
   appVersion: string;
   createdAt: string;
@@ -1021,6 +1062,7 @@ export interface BackupPreview {
 }
 
 export interface BackupSummary {
+  manifestSha256: string;
   path: string;
   bytes: number;
   sha256: string;
@@ -1039,6 +1081,7 @@ export interface CreateBackupInput {
 }
 
 export interface RestoreBackupInput {
+  expectedManifest: string;
   backupPath: string;
   targetDir?: string;
   allowReplace: boolean;
@@ -1341,8 +1384,8 @@ export const businessIpc = {
   ai: {
     presets: () => call<ProviderPresetView[]>("list_provider_presets"),
     settings: () => call<AiSettings>("get_ai_settings"),
-    saveProvider: (config: ProviderConfig) =>
-      call<ProviderConfig>("save_provider_config", { config }),
+    saveProvider: (config: ProviderConfig, purposes: ProviderPurpose[] = []) =>
+      call<ProviderConfig>("save_provider_config", { config, purposes }),
     setKey: (input: {
       providerId: string;
       baseUrl: string;
@@ -1354,7 +1397,7 @@ export const businessIpc = {
       call<void>("clear_provider_api_key", { providerId }),
     setMode: (mode: "local_only" | "hybrid") => call<void>("set_ai_mode", { mode }),
     setActive: (providerId: string) => call<void>("set_provider_active", { providerId }),
-    test: (providerId: string) => call<string>("test_ai_connection", { providerId }),
+    test: (providerId: string, requestId: string) => call<string>("test_ai_connection", { providerId, requestId }),
   },
 };
 

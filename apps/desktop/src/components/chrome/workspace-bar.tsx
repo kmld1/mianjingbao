@@ -60,6 +60,7 @@ export function WorkspaceBar({
   onOpenPinMenu,
 }: WorkspaceBarProps) {
   const { t } = useI18n();
+  const shortcut = navigator.userAgent.includes("Macintosh") ? "⌘K" : "Ctrl K";
   const { pathname } = useLocation();
   const route = classifyPath(pathname);
   const context = pathname === "/sample"
@@ -106,10 +107,10 @@ export function WorkspaceBar({
             className="mjb-chrome-icon-button mjb-chrome-search"
             onClick={onOpenPalette}
             aria-label={t("chrome.search")}
-            title={`${t("chrome.search")} (Ctrl+K)`}
+            title={`${t("chrome.search")} (${shortcut})`}
           >
             <Search size={15} strokeWidth={1.65} aria-hidden />
-            <kbd aria-hidden>Ctrl K</kbd>
+            <kbd aria-hidden>{shortcut}</kbd>
           </button>
           <button
             type="button"

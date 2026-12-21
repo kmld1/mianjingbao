@@ -1,112 +1,114 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { PageHeader } from "@/components/ui/page-header";
-import { EmptyState } from "@/components/ui/empty-state";
-import { DataTable } from "@/components/ui/data-table";
-import { LoadingState } from "@/components/ui/loading-state";
-import { SegmentedControl } from "@/components/ui/segmented-control";
-import { localizedError, useI18n } from "@/i18n";
-import { businessIpc, isTauri, type HistoryRecord } from "@/services/ipc";
+import {useEffect, useMemo, useState} from "react";
+import {Link, useSearchParams} from "react-router-dom";
+import {PageHeader} from "@/components/ui/page-header";
+import {Button} from "@/components/ui/button";
+import {Field} from "@/components/ui/field";
+import {Input} from "@/components/ui/input";
+import {LoadingState} from "@/components/ui/loading-state";
+import {SegmentedControl} from "@/components/ui/segmented-control";
+import {localizedError, useI18n} from "@/i18n";
+import {businessIpc, isTauri, type HistoryRecord, type ReportSummary} from "@/services/ipc";
+import {historyLink} from "@/pages/workbench/workbench-page";
 
-type Filter = "all" | "analysis" | "interview" | "training";
-const recordTypes: Record<string, string> = {
-  analysis: "business.tabAnalysis",
-  interview: "business.interviewTitle",
-  training: "business.trainingTitle",
-};
+type Filter = "all" | "analysis" | "interview" | "training" | "reports";
+
+export function localDay(date: Date) {
+  if (Number.isNaN(date.getTime())) return "";
+  return [date.getFullYear(), String(date.getMonth()+1).padStart(2,"0"), String(date.getDate()).padStart(2,"0")].join("-");
+}
 
 export function HistoryPage() {
-  const { t, locale } = useI18n();
-  const [filter, setFilter] = useState<Filter>("all");
-  const [records, setRecords] = useState<HistoryRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    if (!isTauri()) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    try {
-      const list = await businessIpc.history.list(filter === "all" ? undefined : filter, 300);
-      setRecords(list);
-      setError(null);
-    } catch (caught) {
-      setError(localizedError(caught, t("business.loadFailed")));
-    } finally {
-      setLoading(false);
-    }
-  }, [filter, t]);
-
+  const {t, locale} = useI18n();
+  const [search] = useSearchParams();
+  const [filter,setFilter] = useState<Filter>(search.has("reports") ? "reports" : "all");
+  const [records,setRecords] = useState<HistoryRecord[]>([]);
+  const [reports,setReports] = useState<ReportSummary[]>([]);
+  const [query,setQuery] = useState("");
+  const [day,setDay] = useState("");
+  const [count,setCount] = useState(50);
+  const [attempt,setAttempt] = useState(0);
+  const [loading,setLoading] = useState(false);
+  const [error,setError] = useState("");
+  const [busy,setBusy] = useState(false);
+  const requested = search.get("record");
+  const showReports = filter === "reports";
   useEffect(() => {
+    let current = true;
+    if (!isTauri()) return;
+    setLoading(true);
+    setError("");
+    const load = async () => {
+      try {
+        if (filter === "reports") {
+          const list = await businessIpc.reports.list({includeDeleted:true,limit:1000});
+          if (current) setReports(list);
+        } else {
+          const list = await businessIpc.history.list(filter === "all" ? undefined : filter,1000);
+          if (current) setRecords(list);
+        }
+      } catch (e) {
+        if (current) setError(localizedError(e,t("business.loadFailed")));
+      } finally {
+        if (current) setLoading(false);
+      }
+    };
     void load();
-  }, [load]);
+    return () => {current = false;};
+  }, [filter, attempt, t]);
 
-  const groups = useMemo(() => {
-    const map = new Map<string, HistoryRecord[]>();
-    for (const record of records) {
-      const day = record.createdAt.slice(0, 10);
-      const bucket = map.get(day) ?? [];
-      bucket.push(record);
-      map.set(day, bucket);
-    }
-    return [...map.entries()];
-  }, [records]);
-
-  return (
-    <div className="mjb-page">
-      <PageHeader title={t("business.historyTitle")} description={t("business.historyDescription")} />
-
-      <SegmentedControl
-        label={t("business.historyTitle")}
-        value={filter}
-        onChange={setFilter}
-        options={[
-          { value: "all", label: t("business.all") },
-          { value: "analysis", label: t("business.tabAnalysis") },
-          { value: "interview", label: t("business.interviewTitle") },
-          { value: "training", label: t("business.trainingTitle") },
-        ]}
-      />
-
-      {error && (
-        <p className="mjb-note" data-tone="danger" role="alert">
-          {error}{" "}
-          <button type="button" className="mjb-ui-button" data-variant="link" data-size="sm" onClick={() => void load()}>
-            {t("common.retry")}
-          </button>
-        </p>
-      )}
-
-      {loading ? (
-        <LoadingState />
-      ) : records.length === 0 ? (
-        <EmptyState title={t("business.historyEmpty")} description={t("business.historyDescription")} />
-      ) : (
-        groups.map(([day, items]) => (
-          <section className="mjb-section" key={day} aria-labelledby={`history-${day}`}>
-            <h2 id={`history-${day}`} className="mjb-section-title">{day}</h2>
-            <DataTable caption={`${t("business.historyTitle")} · ${day}`} rows={items} getRowKey={(record) => record.id}
-              columns={[
-                { key: "title", header: t("business.title"), render: (record) => <>
-                  <strong>{record.title}</strong>
-                  {record.summary && <p className="mjb-business-muted">{record.summary}</p>}
-                </> },
-                { key: "type", header: t("table.type"), render: (record) =>
-                  Object.hasOwn(recordTypes, record.recordType) ? t(recordTypes[record.recordType]) : record.recordType },
-                { key: "time", header: t("audit.time"), render: (record) =>
-                  <time dateTime={record.createdAt}>{new Date(record.createdAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}</time> },
-                { key: "score", header: t("table.score"), render: (record) => <span className="mjb-number">{record.score} / 100</span> },
-                { key: "actions", header: t("table.actions"), render: (record) => record.analysisId &&
-                  <Link className="mjb-ui-button" data-variant="ghost" data-size="sm" to={`/analysis/${record.analysisId}`}>
-                    {t("business.tabAnalysis")}
-                  </Link> },
-              ]}
-            />
-          </section>
-        ))
-      )}
-    </div>
-  );
+  const items = useMemo(() => {
+    const terms = query.trim().toLocaleLowerCase().split(/\s+/);
+    const source = showReports ? reports : records;
+    const rows = source.map(item => {
+      const history = "recordType" in item;
+      const date = new Date(history ? item.createdAt : item.updatedAt);
+      const text = (item.title + " " + (history ? item.summary : item.kind)).toLocaleLowerCase();
+      return {item,date,day:localDay(date),text};
+    }).filter(row => (!day || row.day === day) && terms.every(word => row.text.includes(word)));
+    if (requested) rows.sort((a,b) => Number(b.item.id === requested) - Number(a.item.id === requested));
+    return rows;
+  }, [query, day, reports, records, requested, showReports]);
+  const restore = async (id: string) => {
+    setBusy(true);
+    try {
+      await businessIpc.reports.restore(id);
+      setAttempt(n => n+1);
+    } catch (e) {setError(localizedError(e,t("business.saveFailed")));}
+    finally {setBusy(false);}
+  };
+  return <div className="mjb-page mjb-coach">
+    <PageHeader title={t("business.historyTitle")}/>
+    <SegmentedControl label={t("business.historyTitle")} value={filter} onChange={next => {setFilter(next); setCount(50);}}
+      options={[
+        {value:"all",label:t("business.all")},{value:"analysis",label:t("business.tabAnalysis")},
+        {value:"interview",label:t("business.interviewTitle")},{value:"training",label:t("business.trainingTitle")},
+        {value:"reports",label:t("desktop.reportHistory")},
+      ]}/>
+    <section className="mjb-section mjb-coach-fields">
+      <Field label={t("desktop.searchHistory")}><Input type="search" value={query} onChange={event => {setQuery(event.target.value); setCount(50);}}/></Field>
+      <Field label={t("desktop.reviewDate")}><Input type="date" value={day} onChange={event => {setDay(event.target.value); setCount(50);}}/></Field>
+    </section>
+    {error && <div role="alert" className="mjb-note" data-tone="danger">{error} <Button onClick={() => setAttempt(n => n+1)}>{t("common.retry")}</Button></div>}
+    {loading ? <LoadingState/> : !items.length ? <p className="mjb-coach-hint">{t("business.historyEmpty")}</p> :
+      items.slice(0,count).map(({item,date,day},i) => {
+        const history = "recordType" in item;
+        const deleted = !history && !!item.deletedAt;
+        const url = history ? historyLink(item) : "/report/" + encodeURIComponent(item.id);
+        return <div key={item.id}>
+          {day !== items[i-1]?.day && <h2 className="mjb-section-title">{day}</h2>}
+          <div className="mjb-business-row mjb-coach-row">
+            <div className="mjb-business-main">
+              {deleted ? <strong>{item.title} · {t("business.deleted")}</strong> : <Link to={url}>{item.title}</Link>}
+              {history && item.summary && <p className="mjb-coach-hint">{item.summary}</p>}
+            </div>
+            <div className="mjb-business-actions">
+              <time>{date.toLocaleTimeString(locale,{hour:"2-digit",minute:"2-digit"})}</time>
+              {history && <span>{item.score} / 100</span>}
+              {deleted && <Button disabled={busy} onClick={() => void restore(item.id)}>{t("business.restore")}</Button>}
+            </div>
+          </div>
+        </div>;
+      })}
+    {items.length > count && <Button onClick={() => setCount(n => n+50)}>{t("desktop.showMore")}</Button>}
+  </div>;
 }

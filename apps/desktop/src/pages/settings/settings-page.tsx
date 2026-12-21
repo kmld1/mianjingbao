@@ -12,6 +12,7 @@ import { useI18n, type Locale } from "@/i18n";
 import { useTheme, type Accent, type ThemeMode } from "@/theme/theme-context";
 import { businessIpc, ipc, isTauri } from "@/services/ipc";
 import { buildDiagnosticsText } from "@/lib/diagnostics";
+import { CoachPanel } from "@/coach/coach-panel";
 import { ModelSettings } from "@/pages/settings/model-settings";
 import { FeedbackSection } from "@/pages/settings/feedback-section";
 import type { WorkspaceController } from "@/app/workspace-controller";
@@ -166,6 +167,10 @@ export function SettingsPage() {
           />
         </SettingsRow>
       </SettingsSection>
+
+      {isTauri() && <SettingsSection id="coach" title={t("desktop.coachMemory")}>
+        <CoachPanel/>
+      </SettingsSection>}
 
       <SettingsSection id="models" title={t("business.settingsAiTitle")} description={t("business.settingsAiDescription")}>
         <ModelSettings />

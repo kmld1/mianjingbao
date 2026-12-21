@@ -9,7 +9,7 @@
  * 错误分类沿用旧版 `packages/ai/src/errors.ts` 的 AI 错误码，并补充数据/权限/平台错误。
  */
 
-export const CONTRACT_VERSION = "mjb-next/1" as const;
+export const CONTRACT_VERSION = "mjb-next/2" as const;
 
 /* ------------------------------------------------------------------ 错误 */
 
@@ -33,6 +33,7 @@ export const APP_ERROR_CODES = [
   "AI_OUTPUT_TRUNCATED",
   "AI_OUTPUT_INCOMPLETE",
   "AUTH_REQUIRED",
+  "AI_PERMISSION_REQUIRED",
   "PERMISSION_DENIED",
   "VALIDATION_ERROR",
   "NOT_FOUND",
@@ -151,7 +152,20 @@ export * from "./workspace";
 /* ------------------------------------------------------------------ 命令名表 */
 
 /** Tauri command 名与前端 invoke 名必须完全一致。 */
+export * from "./coach";
+
 export const COMMANDS = {
+  pickLocalPath: "pick_local_path",
+  exportMarkdown: "export_markdown",
+  revealReport: "reveal_report",
+  coachSources: "coach_sources",
+  beginDictation: "begin_dictation",
+  endDictation: "end_dictation",
+  coachView: "coach_view",
+  privatePractice: "private_practice",
+  coachMemories: "coach_memories",
+  coachAction: "coach_action",
+  providerPurposes: "provider_purposes",
   appInfo: "app_info",
   health: "health_check",
   getTheme: "get_theme_preference",

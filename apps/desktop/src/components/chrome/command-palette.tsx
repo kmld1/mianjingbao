@@ -68,6 +68,7 @@ export function CommandPalette({ open, onClose, actions }: CommandPaletteProps) 
   }, [query]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       setActiveIndex((index) => (results.length === 0 ? 0 : (index + 1) % results.length));

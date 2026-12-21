@@ -32,6 +32,12 @@ const CREDENTIAL_QUERY_KEYS: [&str; 8] = [
     "auth",
 ];
 
+pub fn on_device(url: &Url) -> bool {
+    url.host_str()
+        .and_then(|host| host.trim_matches(['[', ']']).parse::<IpAddr>().ok())
+        .is_some_and(|ip| ip.is_loopback())
+}
+
 pub fn validate_base_url(raw: &str, scope: UrlScope) -> AiResult<Url> {
     let raw = raw.trim();
     if raw.is_empty() {

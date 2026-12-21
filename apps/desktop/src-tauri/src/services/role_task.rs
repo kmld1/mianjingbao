@@ -409,6 +409,7 @@ async fn generate_evaluation(
         temperature: Some(0.2),
         thinking: false,
         model_tier: "flash".into(),
+        history_revision: None,
     };
     let ((mut evaluation, pairs), meta) = generate_json_with(
         llm,

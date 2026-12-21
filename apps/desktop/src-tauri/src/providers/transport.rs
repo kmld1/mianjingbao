@@ -81,6 +81,10 @@ pub struct Completion {
 /// 传输抽象，供运行时与离线测试复用。
 #[async_trait::async_trait]
 pub trait LlmTransport: Send + Sync {
+    /// Offline transports have no network endpoint.
+    fn endpoint(&self) -> Option<&Url> {
+        None
+    }
     async fn stream_chat(
         &self,
         request: &ChatRequest,
@@ -92,6 +96,9 @@ pub trait LlmTransport: Send + Sync {
 
 #[async_trait::async_trait]
 impl LlmTransport for Transport {
+    fn endpoint(&self) -> Option<&Url> {
+        Some(&self.base_url)
+    }
     async fn stream_chat(
         &self,
         request: &ChatRequest,
@@ -429,7 +436,7 @@ fn map_request_error(error: reqwest::Error) -> AiError {
     }
 }
 
-async fn wait_for_cancellation(cancel: &mut watch::Receiver<bool>) {
+pub(super) async fn wait_for_cancellation(cancel: &mut watch::Receiver<bool>) {
     loop {
         if *cancel.borrow_and_update() {
             return;
@@ -988,6 +995,62 @@ mod tests {
         assert_eq!(completion.text, "完整回答");
         assert_eq!(completion.finish_reason.as_deref(), Some("stop"));
         assert_eq!(completion.usage.total_tokens, Some(15));
+    }
+
+    #[tokio::test]
+    async fn connection_test_obeys_cancellation_and_revocation_and_never_echoes_text() {
+        use crate::providers::{
+            config::{ProviderConfig, save_config},
+            runtime::connection_test,
+            secrets::MemorySecretStore,
+        };
+        let server = FakeServer::start(MockMode::OpenAiJson {
+            text: "private test response".into(),
+            finish: "stop".into(),
+        })
+        .await;
+        let db = crate::db::Database::open_in_memory().await.unwrap();
+        let p = db.pool();
+        let store = MemorySecretStore::new();
+        let cfg = ProviderConfig {
+            provider_id: "openai-compatible".into(),
+            base_url: server.url("/v1").to_string(),
+            model: "test".into(),
+            network_scope: Some("local".into()),
+            enabled: true,
+            cloud_consent: false,
+        };
+        save_config(p, &store, &cfg).await.unwrap();
+        let (_tx, cancel) = watch::channel(true);
+        assert_eq!(
+            connection_test(p, &store, &cfg.provider_id, Some(cancel))
+                .await
+                .unwrap_err()
+                .code,
+            "AI_ABORTED"
+        );
+        assert_eq!(server.requests(), 0);
+        assert_eq!(
+            connection_test(p, &store, &cfg.provider_id, None)
+                .await
+                .unwrap(),
+            "ok"
+        );
+        assert_eq!(server.requests(), 1);
+        crate::services::adaptive::policy::revoke(p, &cfg.provider_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            connection_test(p, &store, &cfg.provider_id, None)
+                .await
+                .unwrap_err()
+                .code,
+            "AI_NOT_CONFIGURED"
+        );
+        assert_eq!(server.requests(), 1);
+        let logs:Vec<(bool,String)>=sqlx::query_as("SELECT success,error_code FROM ai_call_log WHERE task_type='connection-test' ORDER BY success")
+            .fetch_all(p).await.unwrap();
+        assert_eq!(logs, vec![(false, "AI_ABORTED".into()), (true, "".into())]);
     }
 
     #[tokio::test]

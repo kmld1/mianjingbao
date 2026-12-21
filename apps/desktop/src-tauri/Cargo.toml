@@ -1,6 +1,6 @@
 [package]
 name = "mianjingbao-desktop"
-version = "1.0.0"
+version = "1.1.0"
 description = "面经宝 MianJingBao — MJB-NEXT Tauri 2 桌面应用"
 authors = ["kmld1"]
 edition = "2024"
@@ -44,6 +44,9 @@ zip = { version = "=9.0.5", default-features = false, features = ["deflate"] }
 pdf-extract = "0.12.1"
 quick-xml = "0.42.0"
 encoding_rs = "0.8.35"
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+rfd = { version = "=0.18.0", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

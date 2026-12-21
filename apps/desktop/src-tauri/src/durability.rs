@@ -88,6 +88,22 @@ fn sync_parent(_path: &Path) -> io::Result<()> {
 
 #[cfg(unix)]
 pub(crate) fn rename(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    if !replace {
+        use std::os::unix::ffi::OsStrExt;
+        let source = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+        let dest = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+        // SAFETY: the two C strings live through this call. RENAME_EXCL
+        // makes the existence test and publication a single operation.
+        if unsafe { libc::renamex_np(source.as_ptr(), dest.as_ptr(), libc::RENAME_EXCL) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        sync_parent(from)?;
+        if from.parent() != to.parent() {
+            sync_parent(to)?;
+        }
+        return Ok(());
+    }
     // Non-replacing operations use unique names and run under the caller's lock.
     if !replace && to.try_exists()? {
         return Err(io::ErrorKind::AlreadyExists.into());

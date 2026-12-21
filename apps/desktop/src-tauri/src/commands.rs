@@ -100,10 +100,16 @@ pub fn get_locale_preference(state: State<'_, AppState>) -> Result<LocalePrefere
 
 #[tauri::command]
 pub fn set_locale_preference(
+    app: AppHandle,
     state: State<'_, AppState>,
     locale: Locale,
 ) -> Result<LocalePreference, AppError> {
     let prefs = state.preferences.update(|prefs| prefs.locale = locale)?;
+    #[cfg(target_os = "macos")]
+    crate::mac_menu::install(&app, prefs.locale)
+        .map_err(|_| AppError::platform("无法刷新系统菜单。"))?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
     Ok(prefs.locale_preference())
 }
 
@@ -112,14 +118,20 @@ pub fn get_window_layout(state: State<'_, AppState>) -> Result<WindowLayout, App
     Ok(state.preferences.load()?.window_layout())
 }
 
+pub(crate) const MIN_SIZE: (u32, u32) = if cfg!(target_os = "macos") {
+    (600, 480)
+} else {
+    (960, 640)
+};
+
 /// 布局写入前做边界校验；窗口尺寸由调用方（前端）报告，异常值直接拒绝。
 #[tauri::command]
 pub fn set_window_layout(
     state: State<'_, AppState>,
     layout: WindowLayout,
 ) -> Result<WindowLayout, AppError> {
-    if layout.width < 960 || layout.height < 640 {
-        return Err(AppError::validation("窗口尺寸低于最小值（960×640）。"));
+    if layout.width < MIN_SIZE.0 || layout.height < MIN_SIZE.1 {
+        return Err(AppError::validation("窗口尺寸低于平台最小值。"));
     }
     if layout.width > 10000 || layout.height > 10000 {
         return Err(AppError::validation("窗口尺寸超出合理范围。"));

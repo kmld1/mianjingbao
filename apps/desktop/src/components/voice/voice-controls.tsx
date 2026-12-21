@@ -5,6 +5,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { useI18n } from "@/i18n";
 import {
   createRecognition,
+  nativeSpeech,
   recognitionSupported,
   speak,
   stopSpeaking,
@@ -12,22 +13,25 @@ import {
   type RecognitionHandle,
 } from "@/voice/speech";
 
-const CONSENT_KEY = "mjb.voice.inputConsent";
+// Consent is session-only, independent for input, local dictation and output.
+const consent = new Set<string>();
 
-function hasConsent(): boolean {
-  try {
-    return localStorage.getItem(CONSENT_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function rememberConsent(): void {
-  try {
-    localStorage.setItem(CONSENT_KEY, "1");
-  } catch {
-    // Consent still applies to this session when storage is unavailable.
-  }
+function useAudioStop(stop:()=>void) {
+  const callback=useRef(stop);
+  callback.current=stop;
+  useEffect(()=>{
+    const halt=()=>callback.current();
+    const hidden=()=>{if(document.hidden) halt();};
+    window.addEventListener("mjb:stop-audio",halt);
+    window.addEventListener("blur",halt);
+    document.addEventListener("visibilitychange",hidden);
+    return ()=>{
+      window.removeEventListener("mjb:stop-audio",halt);
+      window.removeEventListener("blur",halt);
+      document.removeEventListener("visibilitychange",hidden);
+      halt();
+    };
+  },[]);
 }
 
 export interface VoiceInputProps {
@@ -43,20 +47,27 @@ export function VoiceInput({ locale, disabled, onTranscript }: VoiceInputProps) 
   const { t } = useI18n();
   const supported = recognitionSupported();
   const [consentOpen, setConsentOpen] = useState(false);
+  const local=nativeSpeech();
+  const key=local?"dictation":"browser";
   const [listening, setListening] = useState(false);
+  const [phase,setPhase]=useState<"starting"|"active"|"finishing">("active");
+  const next=useRef(onTranscript);
+  next.current=onTranscript;
   const [error, setError] = useState<string | null>(null);
   const handleRef = useRef<RecognitionHandle | null>(null);
 
-  useEffect(() => {
-    return () => {
-      handleRef.current?.abort();
-      handleRef.current = null;
-    };
-  }, []);
+  const abort=()=>{
+    handleRef.current?.abort();
+    handleRef.current=null;
+    setListening(false);
+  };
+  useAudioStop(abort);
+  useEffect(()=>{if(disabled) abort();},[disabled]);
 
   const begin = () => {
     if (disabled || handleRef.current) return;
     setError(null);
+    setPhase("starting");
     const end = () => {
       handleRef.current?.abort();
       handleRef.current = null;
@@ -64,9 +75,12 @@ export function VoiceInput({ locale, disabled, onTranscript }: VoiceInputProps) 
     };
     try {
       const handle = createRecognition(locale, {
-        onFinal: onTranscript,
+        onFinal: (text)=>next.current(text),
+        onStarted: ()=>setPhase("active"),
         onError: (code) => {
-          setError(t(`voice.error_${code}`));
+          const known=["not-allowed","no-speech","audio-capture","network","aborted","start_failed"];
+          setError(t(code==="unavailable"?"desktop.micUnavailable":local && code==="not-allowed"?"desktop.micDenied":
+            "voice.error_"+(known.includes(code)?code:"unknown")));
           end();
         },
         onEnd: end,
@@ -85,10 +99,12 @@ export function VoiceInput({ locale, disabled, onTranscript }: VoiceInputProps) 
 
   const toggle = () => {
     if (listening) {
+      if(phase!=="active") {abort();return;}
+      setPhase("finishing");
       handleRef.current?.stop();
       return;
     }
-    if (!hasConsent()) {
+    if (!consent.has(key)) {
       setConsentOpen(true);
       return;
     }
@@ -105,15 +121,16 @@ export function VoiceInput({ locale, disabled, onTranscript }: VoiceInputProps) 
         onClick={toggle}
         title={supported ? undefined : t("voice.unsupported")}
       >
-        {listening ? t("voice.stopInput") : t("voice.startInput")}
+        {listening ? t(phase==="active"?"voice.stopInput":"common.cancel") : t("voice.startInput")}
       </Button>
+      {listening && phase!=="active" && <span className="mjb-note" role="status">{t(phase==="starting"?"desktop.micWait":"desktop.micFinish")}</span>}
       {!supported && <span className="mjb-business-muted">{t("voice.unsupported")}</span>}
       {error && <span className="mjb-business-muted" role="alert">{error}</span>}
       <Dialog
         open={consentOpen}
         onClose={() => setConsentOpen(false)}
         title={t("voice.consentTitle")}
-        description={t("voice.consentDescription")}
+        description={t(local?"desktop.micNotice":"desktop.voiceBrowserHint")}
         footer={
           <>
             <Button variant="secondary" onClick={() => setConsentOpen(false)}>
@@ -122,7 +139,7 @@ export function VoiceInput({ locale, disabled, onTranscript }: VoiceInputProps) 
             <Button
               variant="primary"
               onClick={() => {
-                rememberConsent();
+                consent.add(key);
                 setConsentOpen(false);
                 begin();
               }}
@@ -132,7 +149,7 @@ export function VoiceInput({ locale, disabled, onTranscript }: VoiceInputProps) 
           </>
         }
       >
-        <p className="mjb-business-muted">{t("voice.consentDetail")}</p>
+        <p className="mjb-business-muted">{t(local?"desktop.micHint":"voice.consentDetail")}</p>
       </Dialog>
     </span>
   );
@@ -151,19 +168,22 @@ export function VoiceOutput({ locale, text, disabled }: VoiceOutputProps) {
   const [speaking, setSpeaking] = useState(false);
   const [error, setError] = useState(false);
 
-  useEffect(() => {
-    return () => stopSpeaking();
-  }, []);
-
-  const toggle = () => {
-    if (speaking) {
-      stopSpeaking();
-      setSpeaking(false);
-      return;
-    }
+  const [consentOpen,setConsentOpen]=useState(false);
+  const current=useRef(0);
+  const stop=()=>{current.current++;stopSpeaking();setSpeaking(false);};
+  useAudioStop(stop);
+  useEffect(()=>{if(disabled) stop();},[disabled]);
+  const play=async()=>{
+    const ticket=++current.current;
+    setSpeaking(true);
     setError(false);
-    if (speak(text, locale, () => setSpeaking(false), () => setError(true))) setSpeaking(true);
-    else setError(true);
+    const started=await speak(text,locale,()=>setSpeaking(false),()=>setError(true));
+    if(current.current===ticket && !started) {setSpeaking(false);setError(true);}
+  };
+  const toggle=()=>{
+    if(speaking) stop();
+    else if(!consent.has("output")) setConsentOpen(true);
+    else void play();
   };
 
   return (
@@ -178,6 +198,13 @@ export function VoiceOutput({ locale, text, disabled }: VoiceOutputProps) {
     >
       {speaking ? t("voice.stopOutput") : t("voice.startOutput")}
     </Button>
+    <Dialog open={consentOpen} title={t("desktop.voiceTTS")} description={t("desktop.ttsHint")}
+      onClose={()=>setConsentOpen(false)} footer={<>
+        <Button onClick={()=>setConsentOpen(false)}>{t("common.cancel")}</Button>
+        <Button variant="primary" onClick={()=>{consent.add("output");setConsentOpen(false);void play();}}>
+          {t("desktop.ttsStart")}
+        </Button>
+      </>}/>
     {error && <span role="alert" className="mjb-business-muted">{t("voice.localOutputError")}</span>}
     </span>
   );

@@ -49,8 +49,12 @@ impl Default for Preferences {
             accent: Accent::Ink,
             locale: Locale::ZhCn,
             sidebar_collapsed: false,
-            window_width: 1280,
-            window_height: 860,
+            window_width: if cfg!(target_os = "macos") {
+                1150
+            } else {
+                1280
+            },
+            window_height: if cfg!(target_os = "macos") { 760 } else { 860 },
             workspace_session: WorkspaceSession::default(),
         }
     }

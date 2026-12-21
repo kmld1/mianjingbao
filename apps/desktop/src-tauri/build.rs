@@ -48,8 +48,74 @@ fn check_identity() {
     }
 }
 
+fn build_speech() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    use std::process::Command;
+    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86_64") => "x86_64",
+        _ => panic!("unsupported macOS architecture"),
+    };
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let files = ["macos/Dictation.swift", "macos/Microphone.swift"];
+    for file in files {
+        println!("cargo:rerun-if-changed={file}");
+    }
+    println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
+    let info = Command::new("xcrun")
+        .args(["swiftc", "-print-target-info"])
+        .output()
+        .expect("Swift compiler is required");
+    let info: serde_json::Value =
+        serde_json::from_slice(&info.stdout).expect("invalid Swift toolchain metadata");
+    let status = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-parse-as-library",
+            "-O",
+            "-swift-version",
+            "5",
+            "-target",
+        ])
+        .arg(format!("{arch}-apple-macosx14.0"))
+        .args([
+            "-emit-library",
+            "-static",
+            "-module-name",
+            "MJBVoice",
+            "-file-prefix-map",
+        ])
+        .arg(format!(
+            "{}=/src",
+            std::env::current_dir().unwrap().display()
+        ))
+        .args(files)
+        .arg("-o")
+        .arg(out.join("libMJBVoice.a"))
+        .status()
+        .expect("failed to build local dictation");
+    assert!(
+        status.success(),
+        "building dictation requires the macOS 26 SDK or later"
+    );
+    for path in info["paths"]["runtimeLibraryPaths"].as_array().unwrap() {
+        println!("cargo:rustc-link-search=native={}", path.as_str().unwrap());
+    }
+    println!("cargo:rustc-link-search=native={}", out.display());
+    // Cargo also links the Swift object into test executables, for which
+    // Tauri does not set a deployment target. Resolve @rpath in the OS.
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    println!("cargo:rustc-link-lib=static=MJBVoice");
+    for framework in ["Speech", "AVFoundation", "AVFAudio", "AppKit"] {
+        println!("cargo:rustc-link-lib=framework={framework}");
+    }
+}
+
 fn main() {
     check_identity();
+    build_speech();
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new()

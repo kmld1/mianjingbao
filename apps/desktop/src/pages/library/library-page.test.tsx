@@ -61,6 +61,7 @@ const library = vi.hoisted(() => ({
   }),
   importLegacy: vi.fn(),
   previewBackup: vi.fn().mockResolvedValue({
+    manifestSha256: "manifest1",
     formatVersion: 1,
     appVersion: "0.1.0",
     createdAt: "2026-01-01T00:00:00.000+00:00",
@@ -87,6 +88,7 @@ const library = vi.hoisted(() => ({
     path: "C:\\backup.mjbbackup",
     bytes: 8192,
     sha256: "feedface",
+    manifestSha256: "feedmanifest",
     schemaVersion: 5,
     reportCount: 4,
     assetCount: 0,
@@ -128,6 +130,8 @@ const library = vi.hoisted(() => ({
 
 vi.mock("@/services/ipc", () => ({
   isTauri: () => true,
+  drainPreferenceWrites: vi.fn().mockResolvedValue(undefined),
+  desktopFiles: {choose: vi.fn()},
   IpcError: class IpcError extends Error {},
   businessIpc: { library },
 }));
@@ -140,7 +144,7 @@ vi.mock("@/i18n", () => {
   };
 });
 
-afterEach(cleanup);
+afterEach(() => {cleanup(); vi.clearAllMocks();});
 
 it("lists libraries and switches to an available non-active library", async () => {
   render(<LibraryPage />);
@@ -184,9 +188,45 @@ it("creates a backup and restores only after preview and explicit replacement", 
   await screen.findByText("business.restoreDone");
   expect(library.restoreBackup).toHaveBeenCalledWith({
     backupPath: "C:\\backup.mjbbackup",
+    expectedManifest: "manifest1",
     allowReplace: true,
     passphrase: undefined,
     restoreCredentials: false,
   });
   expect(screen.getByText("business.restoreReload")).toBeInTheDocument();
+});
+
+it("invalidates the preview and the replacement decision on a path change", async () => {
+  render(<LibraryPage />);
+  const path = await screen.findByLabelText("business.restorePath");
+  fireEvent.change(path, {target:{value:"/a.mjbbackup"}});
+  fireEvent.click(screen.getByRole("button", {name:"business.restorePreview"}));
+  await screen.findByText("2026-01-01T00:00:00.000+00:00");
+  const replace = screen.getByLabelText("business.restoreReplace");
+  fireEvent.click(replace);
+  expect(replace).toBeChecked();
+  fireEvent.change(path,{target:{value:"/other.mjbbackup"}});
+  expect(replace).not.toBeChecked();
+  expect(screen.getByRole("button",{name:"business.restoreAction"})).toBeDisabled();
+  expect(library.restoreBackup).not.toHaveBeenCalled();
+});
+
+it("lets users cancel archive and always migrates into a new location without credentials", async () => {
+  library.register.mockResolvedValueOnce({warnings:[], switchResult:null});
+  render(<LibraryPage />);
+  fireEvent.change(await screen.findByLabelText("business.libraryName"),{target:{value:"Next"}});
+  fireEvent.change(screen.getByLabelText("business.libraryPath"),{target:{value:"/new"}});
+  fireEvent.change(screen.getByLabelText("business.backupPath"),{target:{value:"/a.mjbbackup"}});
+  fireEvent.click(screen.getByText("desktop.transferTitle"));
+  fireEvent.click(screen.getByRole("button",{name:"desktop.resetLibrary"}));
+  fireEvent.click(await screen.findByText("common.cancel"));
+  expect(library.createBackup).not.toHaveBeenCalled();
+  expect(library.create).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"desktop.copyLibrary"}));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(dialog.querySelectorAll("button")[1]);
+  await waitFor(() => expect(library.register).toHaveBeenCalledWith({name:"Next",path:"/new",switchTo:true}));
+  expect(library.createBackup).toHaveBeenCalledWith({destPath:"/a.mjbbackup",includeCredentials:false});
+  expect(library.restoreBackup).toHaveBeenCalledWith({backupPath:"C:\\backup.mjbbackup",
+    targetDir:"/new",expectedManifest:"feedmanifest",allowReplace:false,restoreCredentials:false});
 });
