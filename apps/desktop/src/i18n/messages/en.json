@@ -227,7 +227,7 @@
       "storageUnavailableDetail": "The tab is kept. You can retry when the local library is available.",
       "readErrorDetail": "This object could not be read. The tab is kept so you can retry.",
       "title": "Object workspace",
-      "description": "This object's business view arrives in a later phase."
+      "description": "Expand Object status to check whether this record is available."
     }
   },
   "placeholder": {
@@ -249,8 +249,8 @@
       "report": "Report"
     },
     "identity": "Object identity",
-    "notMounted": "Business view not migrated",
-    "notMountedDescription": "The tab and route exist; business content arrives in G4–G6. No placeholder data is shown.",
+    "notMounted": "Record unavailable",
+    "notMountedDescription": "Check the status above and make sure the correct library is open.",
     "statusTitle": "Object status",
     "statusValid": "The object is available.",
     "statusDeleted": "This object was permanently deleted.",

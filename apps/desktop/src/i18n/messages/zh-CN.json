@@ -227,7 +227,7 @@
       "storageUnavailableDetail": "标签已保留。待本地资料库可用后，可重试读取。",
       "readErrorDetail": "无法读取该对象。标签已保留，可重试。",
       "title": "对象工作区",
-      "description": "该对象的业务视图将在后续阶段接入。"
+      "description": "展开「对象状态」可查看这条记录是否可用。"
     }
   },
   "placeholder": {
@@ -249,8 +249,8 @@
       "report": "报告"
     },
     "identity": "对象标识",
-    "notMounted": "业务视图尚未迁移",
-    "notMountedDescription": "标签与路由已建立，业务内容在 G4–G6 迁移。当前不展示任何虚构数据。",
+    "notMounted": "暂时无法显示这条记录",
+    "notMountedDescription": "请查看上方的状态说明，确认已打开正确的资料库。",
     "statusTitle": "对象状态",
     "statusValid": "对象可用。",
     "statusDeleted": "该对象已被永久删除。",
