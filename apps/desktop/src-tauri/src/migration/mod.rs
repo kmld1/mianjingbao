@@ -86,7 +86,12 @@ struct TargetState {
     has_data: bool,
 }
 
-pub(crate) fn library_lock(dir: &Path) -> Result<File, AppError> {
+pub(crate) struct LibraryLock {
+    _legacy: std::sync::Arc<File>,
+    _directory: File,
+}
+
+pub(crate) fn library_lock(dir: &Path) -> Result<LibraryLock, AppError> {
     // 锁文件放在资料库目录之外：恢复备份需要整体重命名目标目录，
     // 目录内保持打开的文件句柄会让 Windows 拒绝重命名。
     let name = dir
@@ -106,8 +111,33 @@ pub(crate) fn library_lock(dir: &Path) -> Result<File, AppError> {
         .collect();
     let parent = dir.parent().unwrap_or(dir);
     fs::create_dir_all(parent)?;
-    crate::durability::lock(&parent.join(format!(".{safe}.library.lock")), false)
-        .map_err(|_| AppError::conflict("资料库正在由另一个进程使用，请关闭后重试。"))
+    // Retain the v1 process lock, which folds all non-ASCII characters to
+    // underscores. Different names can share that legacy key within this
+    // process. A second lock still excludes duplicate opens of the same path.
+    use std::sync::{Arc, Mutex, OnceLock, Weak};
+    static LOCKS: OnceLock<Mutex<std::collections::HashMap<PathBuf, Weak<File>>>> = OnceLock::new();
+    let busy = || AppError::conflict("资料库正在由另一个进程使用，请关闭后重试。");
+    let key = parent.join(format!(".{safe}.library.lock"));
+    let mut locks = LOCKS
+        .get_or_init(Mutex::default)
+        .lock()
+        .map_err(|_| busy())?;
+    locks.retain(|_, lock| lock.strong_count() != 0);
+    let legacy = match locks.get(&key).and_then(Weak::upgrade) {
+        Some(file) => file,
+        None => {
+            let file = Arc::new(crate::durability::lock(&key, false).map_err(|_| busy())?);
+            locks.insert(key, Arc::downgrade(&file));
+            file
+        }
+    };
+    let digest = hex::encode(Sha256::digest(name.to_lowercase().as_bytes()));
+    let directory = crate::durability::lock(&parent.join(format!(".mjb-{digest}.lock")), false)
+        .map_err(|_| busy())?;
+    Ok(LibraryLock {
+        _legacy: legacy,
+        _directory: directory,
+    })
 }
 
 type ProgressSink = Box<dyn Fn(u8, &str) + Send + Sync>;

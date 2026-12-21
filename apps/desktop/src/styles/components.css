@@ -192,6 +192,33 @@
   background: var(--mjb-hover-overlay);
 }
 
+/* Keep every asset category reachable when the sidebar is expanded. */
+.mjb-ui-segmented.mjb-asset-categories {
+  display: grid;
+  max-width: 100%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--mjb-border);
+  gap: 1px;
+}
+.mjb-asset-categories .mjb-ui-segmented-option {
+  min-width: 0;
+  padding: 5px 8px;
+  overflow-wrap: anywhere;
+  border: 0;
+}
+.mjb-asset-categories .mjb-ui-segmented-option:not([aria-pressed="true"]):not(:hover) {
+  background: var(--mjb-background);
+}
+@media (max-width: 760px) {
+  .mjb-ui-segmented.mjb-asset-categories {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1280px) {
+  .mjb-ui-segmented.mjb-asset-categories {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
 .mjb-ui-segmented-option:disabled {
   cursor: not-allowed;
   opacity: 0.5;

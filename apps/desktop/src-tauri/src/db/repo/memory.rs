@@ -404,17 +404,19 @@ pub(crate) async fn inspect(
     query: &str,
     offset: i64,
 ) -> Result<Vec<Value>, AppError> {
+    // Drive lookups from the few cited IDs. Reordering these joins causes
+    // SQLite to scan the owner's entire evidence index for every memory.
     let filter = scope_filter(Some(case_id));
     let rows=sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {MEMORY_COLUMNS_JOINED},
         c.resume_id,c.resume_version,c.quote, ({TRUSTED_EVIDENCE}) AS valid,
         (SELECT json_group_array(json_object('id',e.id,'kind',e.source_kind,'taskId',e.task_id,
           'question',e.question_text,'answer',e.answer_excerpt,'time',e.created_at))
-         FROM json_each(m.evidence_ids_json) j JOIN evidence_chain e ON e.id=j.value
+         FROM json_each(m.evidence_ids_json) j CROSS JOIN evidence_chain e ON e.id=j.value
          WHERE e.owner_id=m.owner_id AND e.memory_status='active') AS originals
         FROM memory_item m LEFT JOIN coach_citation c ON c.memory_id=m.id
         WHERE m.owner_id=?1 AND m.deleted_at IS NULL AND (?3 IS NOT NULL AND {filter})
           AND (?2='' OR instr(lower(m.content),lower(?2))>0 OR instr(lower(coalesce(c.quote,'')),lower(?2))>0
-            OR EXISTS(SELECT 1 FROM json_each(m.evidence_ids_json) j JOIN evidence_chain e ON e.id=j.value
+            OR EXISTS(SELECT 1 FROM json_each(m.evidence_ids_json) j CROSS JOIN evidence_chain e ON e.id=j.value
               WHERE e.owner_id=m.owner_id AND e.memory_status='active' AND instr(lower(e.question_text),lower(?2))>0))
         ORDER BY m.status='candidate' DESC,m.updated_at DESC,m.id LIMIT 31 OFFSET ?4")))
         .bind(OWNER_ID).bind(query.trim()).bind(case_id).bind(offset).fetch_all(&mut *conn).await.map_err(map_sqlx)?;

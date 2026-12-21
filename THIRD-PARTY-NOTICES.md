@@ -1,5 +1,14 @@
 # 第三方组件与许可声明
 
+## Tauri 桌面版 1.1.0
+
+应用沿用 MIT 许可。界面使用 React、React DOM、React Router、TanStack Query、Lucide 与 Tauri JS API。原生层包括 Tauri、SQLx、SQLite、Tokio、Rustls、keyring 和 pdf-extract 等。精确版本见 [npm 锁文件](package-lock.json) 和 [Cargo 锁文件](apps/desktop/src-tauri/Cargo.lock)。可运行 `cargo metadata --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --format-version 1` 核对逐包许可。Apple 系统框架由操作系统提供。模型文件不随包分发。
+
+## 历史 Electron 版本
+
+以下打包目录、依赖收集方式和运行时声明适用于原 Electron 构建。
+
+
 面经宝包含并使用以下开源软件。各组件仍受其原始许可证和版权声明约束。安装包的 `resources/licenses/` 目录包含按 `package-lock.json` 生产依赖生成的许可证文本索引与副本；安装包根目录另含 Electron 的 `LICENSE.electron.txt` 和 Chromium 的 `LICENSES.chromium.html`。
 
 ## 直接依赖

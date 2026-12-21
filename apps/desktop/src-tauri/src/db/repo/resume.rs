@@ -118,7 +118,7 @@ pub async fn update(pool: &SqlitePool, input: &UpdateResumeInput) -> Result<Resu
     if input.title.trim().is_empty() || input.content.trim().is_empty() {
         return Err(AppError::validation("简历标题与内容不能为空。"));
     }
-    let now = now_iso();
+    let now = crate::db::next_revision(input.expected_updated_at.as_deref());
     let mut tx = pool.begin().await.map_err(map_sqlx)?;
     if input.is_default {
         sqlx::query("UPDATE resume SET is_default = 0 WHERE owner_id = ?1 AND id <> ?2")

@@ -133,7 +133,7 @@ pub async fn update(
     if input.content.trim().is_empty() {
         return Err(AppError::validation("JD 内容不能为空。"));
     }
-    let now = now_iso();
+    let now = crate::db::next_revision(input.expected_updated_at.as_deref());
     let affected = sqlx::query(
         "UPDATE job_description
          SET company = ?1, position = ?2, location = ?3, category = ?4, content = ?5, updated_at = ?6

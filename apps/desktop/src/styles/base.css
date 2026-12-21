@@ -108,6 +108,11 @@ button {
   text-overflow: ellipsis;
 }
 
+/* English brand text needs more space next to the traffic lights. */
+:root[data-platform="macos"]:lang(en) .mjb-shell:not([data-collapsed="true"]) .mjb-chrome-sidebar {
+  width: max(var(--mjb-active-sidebar-width), 222px);
+}
+
 .mjb-shell[data-collapsed="true"] .mjb-chrome-brand {
   display: none;
 }

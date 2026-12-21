@@ -51,7 +51,19 @@ pub(super) fn parse(bytes: &[u8]) -> Result<String, AppError> {
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break Ok(status),
-                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+                Ok(None) if Instant::now() < deadline => {
+                    #[cfg(target_os = "macos")]
+                    if !within_budget(child.id()) {
+                        // The child can exit between try_wait and proc_pidinfo.
+                        if let Ok(Some(status)) = child.try_wait() {
+                            break Ok(status);
+                        }
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break Err(invalid());
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
                 _ => {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -114,6 +126,30 @@ fn attach_job(child: &std::process::Child) -> io::Result<std::os::windows::io::O
     Ok(job)
 }
 
+// macOS rejects RLIMIT_DATA and RLIMIT_AS with EINVAL. Monitor only the
+// dedicated child from its parent, including when the parser is unresponsive.
+#[cfg(target_os = "macos")]
+fn within_budget(pid: u32) -> bool {
+    let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+    let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+    // SAFETY: the pointer addresses writable memory sized for PROC_PIDTASKINFO.
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::pid_t,
+            libc::PROC_PIDTASKINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if read != size {
+        return false;
+    }
+    // SAFETY: proc_pidinfo returned the entire requested structure.
+    let task = unsafe { info.assume_init() };
+    task.pti_resident_size <= MEMORY_LIMIT as u64
+}
+
 pub(crate) fn worker() {
     if run_worker().is_err() {
         std::process::exit(1);
@@ -123,6 +159,7 @@ pub(crate) fn worker() {
 fn run_worker() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(unix)]
     {
+        #[cfg(not(target_os = "macos"))]
         let memory = libc::rlimit {
             rlim_cur: MEMORY_LIMIT as libc::rlim_t,
             rlim_max: MEMORY_LIMIT as libc::rlim_t,
@@ -131,10 +168,13 @@ fn run_worker() -> Result<(), Box<dyn std::error::Error>> {
             rlim_cur: 16,
             rlim_max: 16,
         };
-        // SAFETY: both limit values are live and only change this worker.
-        if unsafe { libc::setrlimit(libc::RLIMIT_DATA, &memory) } != 0
-            || unsafe { libc::setrlimit(libc::RLIMIT_CPU, &cpu) } != 0
-        {
+        // SAFETY: these limits apply only to the isolated worker.
+        #[cfg(not(target_os = "macos"))]
+        if unsafe { libc::setrlimit(libc::RLIMIT_DATA, &memory) } != 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        // SAFETY: cpu is a valid limit for the current process.
+        if unsafe { libc::setrlimit(libc::RLIMIT_CPU, &cpu) } != 0 {
             return Err(io::Error::last_os_error().into());
         }
     }

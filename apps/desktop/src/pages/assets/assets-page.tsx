@@ -416,6 +416,7 @@ export function AssetsPage() {
       {error && <p className="mjb-note" data-tone="danger" role="alert">{error}</p>}
 
       <SegmentedControl
+        className="mjb-asset-categories"
         label={t("pages.assets.title")}
         value={tab}
         onChange={setTab}

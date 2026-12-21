@@ -28,6 +28,26 @@ pub fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, false)
 }
 
+/// A successful optimistic update must consume the old token, even if the
+/// previous edit happened in this millisecond or the clock went backwards.
+pub(crate) fn next_revision(previous: Option<&str>) -> String {
+    let next = previous
+        .and_then(|text| text.parse::<chrono::DateTime<Utc>>().ok())
+        .and_then(|stamp| stamp.checked_add_signed(chrono::Duration::milliseconds(1)));
+    let now = Utc::now();
+    next.unwrap_or(now)
+        .max(now)
+        .to_rfc3339_opts(SecondsFormat::Millis, false)
+}
+
+#[test]
+fn optimistic_revision_advances_past_a_future_token() {
+    assert_eq!(
+        next_revision(Some("2099-01-01T00:00:00.999+00:00")),
+        "2099-01-01T00:00:01.000+00:00"
+    );
+}
+
 #[derive(Clone)]
 pub struct Database {
     pool: SqlitePool,
@@ -43,7 +63,7 @@ pub struct LibraryManager {
     path: std::sync::Mutex<PathBuf>,
     directory: std::sync::RwLock<PathBuf>,
     library_id: std::sync::RwLock<String>,
-    _process_lock: std::sync::Mutex<std::fs::File>,
+    _process_lock: std::sync::Mutex<crate::migration::LibraryLock>,
 }
 
 impl LibraryManager {
@@ -916,6 +936,20 @@ mod tests {
         .unwrap_err();
         let mapped = map_sqlx(err);
         assert_eq!(mapped.code, "VALIDATION_ERROR");
+    }
+
+    #[tokio::test]
+    async fn unicode_siblings_share_only_the_legacy_lock() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let a = root.join("测试 恢复");
+        let b = root.join("空白 岗位");
+        let first = crate::migration::library_lock(&a).unwrap();
+        let second = crate::migration::library_lock(&b).unwrap();
+        assert!(crate::migration::library_lock(&a).is_err());
+        drop(first);
+        assert!(crate::migration::library_lock(&b).is_err());
+        drop(second);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[tokio::test]
