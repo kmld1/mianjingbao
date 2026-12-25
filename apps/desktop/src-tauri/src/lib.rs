@@ -387,6 +387,7 @@ pub fn run() {
                 .map(|prefs| prefs.window_layout());
             #[cfg(target_os = "macos")]
             {
+                window_close::install_quit_guard(app.handle())?;
                 mac_menu::install(app.handle(), state.locale())?;
                 app.on_menu_event(mac_menu::dispatch);
             }

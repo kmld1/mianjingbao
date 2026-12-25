@@ -1,6 +1,6 @@
 [package]
 name = "mianjingbao-desktop"
-version = "1.1.0"
+version = "1.1.1"
 description = "面经宝 MianJingBao — MJB-NEXT Tauri 2 桌面应用"
 authors = ["kmld1"]
 edition = "2024"

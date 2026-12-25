@@ -1,6 +1,6 @@
 # 第三方组件与许可声明
 
-## Tauri 桌面版 1.1.0
+## Tauri 桌面版 1.1.1
 
 应用沿用 MIT 许可。界面使用 React、React DOM、React Router、TanStack Query、Lucide 与 Tauri JS API。原生层包括 Tauri、SQLx、SQLite、Tokio、Rustls、keyring 和 pdf-extract 等。精确版本见 [npm 锁文件](package-lock.json) 和 [Cargo 锁文件](apps/desktop/src-tauri/Cargo.lock)。可运行 `cargo metadata --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --format-version 1` 核对逐包许可。Apple 系统框架由操作系统提供。模型文件不随包分发。
 

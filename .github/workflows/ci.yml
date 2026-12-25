@@ -146,6 +146,7 @@ jobs:
           key: rust-1.100-${{ matrix.os }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             rust-1.100-${{ matrix.os }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}-
+            rust-1.100-${{ matrix.os }}-
       - run: npm ci
       - run: npm run test:ui --workspace=@mianjingbao/desktop
       - name: Compile native maintenance CLI
@@ -255,6 +256,7 @@ jobs:
           key: bundle-1.100-${{ matrix.os }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             bundle-1.100-${{ matrix.os }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}-
+            bundle-1.100-${{ matrix.os }}-
       - run: npm ci
       - name: Build Windows x64 Tauri installer
         if: runner.os == 'Windows'

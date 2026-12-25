@@ -2,7 +2,7 @@
 
 一款本地优先、免注册的个人面试训练工具。把简历和职位要求放在一起，练习回答，查看对应的原句，再换一道题验证是否真的讲清楚了。支持中文和英文。采用 MIT 许可。
 
-[下载 macOS arm64 磁盘镜像](https://github.com/kmld1/mianjingbao/releases/download/v1.1.0/MianJingBao_1.1.0_macOS_arm64.dmg) · [SHA-256 校验清单](https://github.com/kmld1/mianjingbao/releases/download/v1.1.0/SHA256SUMS.txt) · [发行说明](https://github.com/kmld1/mianjingbao/releases/tag/v1.1.0) · [Windows x64 下载](https://github.com/kmld1/mianjingbao/releases/tag/v1.0.0)
+[下载 macOS arm64 磁盘镜像](https://github.com/kmld1/mianjingbao/releases/download/v1.1.1/MianJingBao_1.1.1_macOS_arm64.dmg) · [SHA-256 校验清单](https://github.com/kmld1/mianjingbao/releases/download/v1.1.1/SHA256SUMS.txt) · [发行说明](https://github.com/kmld1/mianjingbao/releases/tag/v1.1.1) · [Windows x64 下载](https://github.com/kmld1/mianjingbao/releases/tag/v1.0.0)
 
 > **Mac 版使用免费的 ad-hoc 临时签名，没有 Apple 认证发布者，未经公证。** macOS 可能阻止打开。核对来源和摘要后，参考 [Apple 关于安全打开应用的说明](https://support.apple.com/zh-cn/102445)。不得绕过组织的设备管理限制。也可以[从源码构建](apps/desktop/README.md)。
 
@@ -10,10 +10,12 @@
 
 ## 安装与支持范围
 
+**已安装 1.1.0 的 Mac 用户请升级。** 该版在草稿写入失败时退出可能丢失尚未保存的内容。请先确认保存成功，再退出并安装 1.1.1。新版本会在写入失败时保留窗口，允许取消退出或重试。
+
 | 系统 | 安装包 | 说明 |
 | --- | --- | --- |
-| macOS Apple Silicon | 1.1.0 DMG | 本机验证为 M4、16 GB、macOS 27.4。未认证 Intel 和其他系统版本 |
-| Windows x64 | 1.0.0 NSIS | 保留历史安装包和校验清单。1.1.0 的 Windows 构建用于源码回归和迁移验证 |
+| macOS Apple Silicon | 1.1.1 DMG | 本机验证为 M4、16 GB、macOS 27.4。未认证 Intel 和其他系统版本 |
+| Windows x64 | 1.0.0 NSIS | 保留历史安装包和校验清单。1.1.1 的 Windows 构建用于源码回归和迁移验证 |
 
 在下载目录运行 `shasum -a 256 -c SHA256SUMS.txt`。校验成功后打开 DMG，将面经宝拖到「应用程序」，弹出镜像，从「应用程序」启动。安装包包含程序和维护工具，不需要安装 Node.js、Rust 或数据库服务。模型由用户自行选择，服务商可能收费。
 

@@ -1,6 +1,6 @@
 {
   "name": "@mianjingbao/desktop",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "面经宝桌面壳：Electron + 随包 Next.js standalone 运行时（旧版基线）；M1 起在 src/ 与 src-tauri/ 建立 Tauri 2 新架构",
   "main": "main.js",

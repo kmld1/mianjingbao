@@ -57,6 +57,40 @@ fn request_close(app: &AppHandle) {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub fn install_quit_guard(app: &AppHandle) -> Result<(), AppError> {
+    use std::sync::OnceLock;
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+
+    extern "C" fn should_quit() -> bool {
+        let Some(app) = APP.get() else {
+            return false;
+        };
+        if app.get_webview_window(MAIN).is_none()
+            || app
+                .state::<CloseCoordinator>()
+                .lock()
+                .is_ok_and(|state| state.destroying)
+        {
+            return true;
+        }
+        // AppKit calls us on the main thread. Never block it waiting for JS.
+        crate::mac_menu::reveal(app);
+        request_close(app);
+        false
+    }
+
+    unsafe extern "C" {
+        fn mjb_install_quit_guard(callback: extern "C" fn() -> bool) -> bool;
+    }
+    // SAFETY: setup runs on the main thread and both the callback and the
+    // associated application handle remain valid for the process lifetime.
+    if APP.set(app.clone()).is_err() || !unsafe { mjb_install_quit_guard(should_quit) } {
+        return Err(AppError::platform("无法初始化退出时的草稿保护。"));
+    }
+    Ok(())
+}
+
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event
         && window.label() == MAIN

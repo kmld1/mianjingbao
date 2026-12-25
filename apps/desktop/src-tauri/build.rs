@@ -59,7 +59,11 @@ fn build_speech() {
         _ => panic!("unsupported macOS architecture"),
     };
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    let files = ["macos/Dictation.swift", "macos/Microphone.swift"];
+    let files = [
+        "macos/Dictation.swift",
+        "macos/Microphone.swift",
+        "macos/QuitGuard.swift",
+    ];
     for file in files {
         println!("cargo:rerun-if-changed={file}");
     }
