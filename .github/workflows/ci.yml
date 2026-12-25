@@ -258,6 +258,15 @@ jobs:
             bundle-1.100-${{ matrix.os }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}-
             bundle-1.100-${{ matrix.os }}-
       - run: npm ci
+      # Older release caches include versioned installers. Only verify fresh output.
+      - name: Isolate cached Tauri bundles before packaging
+        shell: bash
+        run: |
+          set -eu
+          bundle=apps/desktop/src-tauri/target/release/bundle
+          if [[ -d "$bundle" ]]; then
+            mv "$bundle" "$(mktemp -d)/previous-bundle"
+          fi
       - name: Build Windows x64 Tauri installer
         if: runner.os == 'Windows'
         run: npm run build:tauri --workspace=@mianjingbao/desktop -- --bundles nsis --no-sign --ci -- --locked
